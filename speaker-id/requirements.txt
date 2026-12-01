@@ -1,0 +1,8 @@
+numpy==2.2.5
+torch==2.7.0
+torchaudio==2.7.0
+librosa==0.11.0
+matplotlib
+scikit-learn
+soundfile==0.13.1
+audiomentations==0.43.1

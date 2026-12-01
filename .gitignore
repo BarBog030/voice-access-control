@@ -1,0 +1,37 @@
+# Credentials and machine-specific settings
+.env
+.env.*
+!.env.example
+**/include/config.h
+**/.streamlit/secrets.toml
+*.pem
+*.key
+.aws/
+.codex/
+.agents/
+
+# Generated artifacts
+**/.venv/
+**/venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.pio/
+**/.vscode/
+**/.ipynb_checkpoints/
+**/uploads/
+*.db
+*.db-*
+*.bin
+*.elf
+
+# Publication excludes datasets and unconfirmed artifacts; retain originals separately.
+*.pt
+!speaker-auth/pretrained-models/logmel-80000-lstm-stat-pool.pt
+*.pth
+*.pkl
+*.wav
+*.flac
+*.pdf
+img/
+ttgo-proj/docs/images/ttgo-t-display.png
+ttgo-proj/docs/images/inmp441.png

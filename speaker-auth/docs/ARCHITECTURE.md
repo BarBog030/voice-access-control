@@ -1,0 +1,98 @@
+# Application architecture
+
+[Application overview and setup](../README.md)
+
+## Audio pipeline
+
+Shared processing for uploaded files, microphone recordings, and PCM input.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 28, "padding": 10, "wrappingWidth": 340, "subGraphTitleMargin": {"top": 8, "bottom": 12}}}}%%
+flowchart TB
+    Audio["WAV / FLAC<br/>or PCM converted to WAV"] --> Prepare["Decode to mono · resample to 16 kHz<br/>Silero VAD: keep speech segments"]
+    Prepare --> Duration{"Speech ≥ 3 seconds?"}
+    Duration -->|"No"| Error["Reject short audio"]
+    Duration -->|"Yes"| Mel["40 log-mel bands<br/>FFT 400 · hop 160 · normalize per feature"]
+    Mel --> Windows["Overlapping windows<br/>N × 300 × 40 · step: 120 frames"]
+    Windows --> Model["Bi-LSTM + attention + statistical pooling<br/>N × 256 embeddings"]
+    Model --> Average["Average over windows<br/>One 256-D recording embedding"]
+    classDef process fill:#ecfdf5,stroke:#059669,color:#064e3b
+    classDef decision fill:#fffbeb,stroke:#d97706,color:#78350f
+    class Audio,Prepare,Mel,Windows,Model,Average process
+    class Duration,Error decision
+```
+
+## Enrollment
+
+Average three recording embeddings and save the user/voiceprint in one transaction.
+
+```mermaid
+%%{init: {"sequence": {"actorMargin": 35, "messageMargin": 25}}}%%
+sequenceDiagram
+    actor Client as Browser / Streamlit
+    participant API as FastAPI /register
+    participant Encoder as Audio pipeline
+    participant DB as SQLite
+    Client->>API: Name + three recordings
+    loop Each recording
+        API->>Encoder: Extract speaker embedding
+        Encoder-->>API: 256-D vector
+    end
+    API->>API: Average three vectors
+    API->>DB: Save user + voiceprint<br/>One transaction
+    DB-->>API: Commit
+    API-->>Client: Registration result
+```
+
+## Identification and rejection
+
+Compare the query against enrolled voiceprints; the default acceptance threshold is 0.54.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 28, "padding": 10, "wrappingWidth": 340, "subGraphTitleMargin": {"top": 8, "bottom": 12}}}}%%
+flowchart TB
+    Query["Query recording"] --> Encoder["Shared audio pipeline"]
+    Encoder --> Score["Cosine similarity<br/>against each enrolled voiceprint"]
+    DB[("User IDs + voiceprints")] --> Score
+    Score --> Best{"Best score ≥ 0.54?"}
+    Best -->|"Yes"| Match["Return matched username"]
+    Best -->|"No or empty database"| Reject["Return no match"]
+    Match --> Response["JSON result + similarity scores"]
+    Reject --> Response
+    classDef process fill:#ecfdf5,stroke:#059669,color:#064e3b
+    classDef decision fill:#fffbeb,stroke:#d97706,color:#78350f
+    class Query,Encoder,Score,DB,Match,Reject,Response process
+    class Best decision
+```
+
+## Persistence
+
+One stored voiceprint per enrolled user; records are joined by user ID.
+
+```mermaid
+erDiagram
+    USERS ||--o| EMBEDDINGS : "has one enrolled voiceprint"
+    USERS {
+        integer id PK
+        string username UK
+        datetime created_at
+    }
+    EMBEDDINGS {
+        integer id PK
+        integer user_id FK, UK
+        blob vector
+        datetime created_at
+    }
+```
+
+## API
+
+| Method | Path | Input |
+| --- | --- | --- |
+| POST | `/register` | Form field `name` and three files: `file1`, `file2`, `file3` |
+| POST | `/authenticate` | Multipart field `file` containing WAV or FLAC |
+| POST | `/authenticate/pcm` | Raw PCM body; defaults: 16000 Hz, mono, 2 bytes/sample |
+| GET | `/admin/users` | `X-Admin-Key` header |
+| DELETE | `/admin/users/{user_id}` | `X-Admin-Key` header |
+
+Audio uploads are limited to 10 MiB per recording. PCM input is 16 kHz, mono, signed 16-bit. Administrator routes require `X-Admin-Key`.

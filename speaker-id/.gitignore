@@ -1,0 +1,33 @@
+# Virtual environment
+.venv/
+venv/
+
+# Data
+data/
+
+# CSV files
+*.csv
+
+# Python
+*.vscode/
+__pycache__/
+
+# Ares
+*.sh
+
+# Logs
+Logs/Models
+Logs/vad_output
+Logs/augmentation_output
+
+# config
+local_config.py
+
+# cache
+mfcc_cache
+
+.env
+.env.*
+!.env.example
+*.pem
+*.key
