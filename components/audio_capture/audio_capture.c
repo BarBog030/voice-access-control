@@ -1,0 +1,146 @@
+#include "audio_capture.h"
+
+#include <inttypes.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "wav_header.h"
+
+enum {
+    AUDIO_BLOCK_CAPACITY = 1024,
+    AUDIO_CAPTURE_STACK_BYTES = 8192,
+    AUDIO_CAPTURE_PRIORITY = 2,
+};
+
+typedef struct {
+    uint32_t sample_rate_hz;
+    uint32_t channels;
+    uint32_t block_samples;
+    uint32_t target_samples;
+} audio_config_t;
+
+static const char *TAG = "audio_capture";
+static TaskHandle_t capture_task_handle;
+
+static const audio_config_t audio_config = {
+    .sample_rate_hz = 16000,
+    .channels = 1,
+    .block_samples = AUDIO_BLOCK_CAPACITY,
+    .target_samples = 80000,
+};
+
+static esp_err_t validate_audio_config(const audio_config_t *config)
+{
+    if (config == NULL || config->sample_rate_hz != 16000 ||
+        config->channels != 1 || config->block_samples == 0 ||
+        config->block_samples > AUDIO_BLOCK_CAPACITY ||
+        config->target_samples == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return ESP_OK;
+}
+
+static void generate_audio_block(int16_t *samples, uint32_t count,
+                                 uint32_t first_sample)
+{
+    for (uint32_t i = 0; i < count; ++i) {
+        /* A 64-sample sawtooth period represents 250 Hz at 16 kHz. */
+        const int32_t phase = (int32_t)((first_sample + i) % 64);
+        samples[i] = (int16_t)((phase - 32) * 256);
+    }
+}
+
+static void audio_capture_task(void *arg)
+{
+    const audio_config_t *config = arg;
+    int16_t block[AUDIO_BLOCK_CAPACITY];
+
+    while (1) {
+        ESP_LOGI(TAG, "Waiting for a recording request");
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        uint32_t generated_samples = 0;
+        uint32_t generated_blocks = 0;
+        int64_t sample_sum = 0;
+
+        ESP_LOGI(TAG, "Starting synthetic audio capture");
+        while (generated_samples < config->target_samples) {
+            const uint32_t remaining = config->target_samples - generated_samples;
+            const uint32_t count = remaining < config->block_samples
+                                       ? remaining
+                                       : config->block_samples;
+
+            generate_audio_block(block, count, generated_samples);
+
+            /* Consume the PCM locally until the audio queue is introduced. */
+            for (uint32_t i = 0; i < count; ++i) {
+                sample_sum += block[i];
+            }
+
+            generated_samples += count;
+            ++generated_blocks;
+        }
+
+        ESP_LOGI(TAG, "Capture complete: %" PRIu32 " samples, %" PRIu32
+                     " blocks, sample sum=%" PRId64,
+                 generated_samples, generated_blocks, sample_sum);
+    }
+}
+
+esp_err_t audio_capture_init(void)
+{
+    if (capture_task_handle != NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const esp_err_t err = validate_audio_config(&audio_config);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    uint8_t header[WAV_HEADER_SIZE];
+    if (!wav_header_build(header, sizeof(header), audio_config.sample_rate_hz,
+                          audio_config.target_samples)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const size_t block_bytes = audio_config.block_samples * sizeof(int16_t);
+    const size_t recording_bytes = audio_config.target_samples * sizeof(int16_t);
+
+    ESP_LOGI(TAG, "Audio: %" PRIu32 " Hz, %" PRIu32 " channel, PCM16",
+             audio_config.sample_rate_hz, audio_config.channels);
+    ESP_LOGI(TAG, "Block: %" PRIu32 " samples, %zu bytes",
+             audio_config.block_samples, block_bytes);
+    ESP_LOGI(TAG, "Recording target: %" PRIu32 " samples, %zu bytes of PCM",
+             audio_config.target_samples, recording_bytes);
+    ESP_LOGI(TAG, "Prepared WAV header: %zu bytes", sizeof(header));
+
+    const BaseType_t created = xTaskCreate(
+        audio_capture_task,
+        "audio_capture",
+        AUDIO_CAPTURE_STACK_BYTES,
+        (void *)&audio_config,
+        AUDIO_CAPTURE_PRIORITY,
+        &capture_task_handle);
+
+    if (created != pdPASS) {
+        capture_task_handle = NULL;
+        return ESP_ERR_NO_MEM;
+    }
+
+    return ESP_OK;
+}
+
+esp_err_t audio_capture_request(void)
+{
+    if (capture_task_handle == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    xTaskNotifyGive(capture_task_handle);
+    return ESP_OK;
+}
