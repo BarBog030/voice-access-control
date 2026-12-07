@@ -8,7 +8,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(AUDIO_FORMAT_DIR "${CMAKE_CURRENT_LIST_DIR}/../../components/audio_format")
 
-add_library(audio_format STATIC "${AUDIO_FORMAT_DIR}/wav_header.c")
+add_library(audio_format STATIC
+    "${AUDIO_FORMAT_DIR}/wav_header.c"
+    "${AUDIO_FORMAT_DIR}/pcm16.c"
+)
 target_include_directories(audio_format PUBLIC "${AUDIO_FORMAT_DIR}/include")
 target_compile_options(audio_format PRIVATE -Wall -Wextra -Werror)
 
@@ -16,9 +19,18 @@ add_executable(wav_header_tests wav_header_test.c)
 target_link_libraries(wav_header_tests PRIVATE audio_format)
 target_compile_options(wav_header_tests PRIVATE -Wall -Wextra -Werror)
 
+add_executable(pcm16_tests pcm16_test.c)
+target_link_libraries(pcm16_tests PRIVATE audio_format)
+target_compile_options(pcm16_tests PRIVATE -Wall -Wextra -Werror)
+
 enable_testing()
 add_test(NAME wav_five_seconds COMMAND wav_header_tests five_seconds)
 add_test(NAME wav_empty_and_short COMMAND wav_header_tests empty_and_short)
 add_test(NAME wav_buffer_bounds COMMAND wav_header_tests buffer_bounds)
 add_test(NAME wav_invalid_inputs COMMAND wav_header_tests invalid_inputs)
 add_test(NAME wav_field_limits COMMAND wav_header_tests field_limits)
+add_test(NAME pcm16_zero_and_small COMMAND pcm16_tests zero_and_small)
+add_test(NAME pcm16_signed_rounding COMMAND pcm16_tests signed_rounding)
+add_test(NAME pcm16_saturation COMMAND pcm16_tests saturation)
+add_test(NAME pcm16_slot_layout COMMAND pcm16_tests slot_layout)
+add_test(NAME pcm16_gain COMMAND pcm16_tests gain)

@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "pcm16.h"
 #include "wav_header.h"
 
 enum {
@@ -20,6 +21,7 @@ typedef struct {
     uint32_t channels;
     uint32_t block_samples;
     uint32_t target_samples;
+    uint8_t pcm_gain;
 } audio_config_t;
 
 static const char *TAG = "audio_capture";
@@ -30,6 +32,7 @@ static const audio_config_t audio_config = {
     .channels = 1,
     .block_samples = AUDIO_BLOCK_CAPACITY,
     .target_samples = 80000,
+    .pcm_gain = 1,
 };
 
 static esp_err_t validate_audio_config(const audio_config_t *config)
@@ -37,7 +40,7 @@ static esp_err_t validate_audio_config(const audio_config_t *config)
     if (config == NULL || config->sample_rate_hz != 16000 ||
         config->channels != 1 || config->block_samples == 0 ||
         config->block_samples > AUDIO_BLOCK_CAPACITY ||
-        config->target_samples == 0) {
+        config->target_samples == 0 || config->pcm_gain == 0) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -45,12 +48,17 @@ static esp_err_t validate_audio_config(const audio_config_t *config)
 }
 
 static void generate_audio_block(int16_t *samples, uint32_t count,
-                                 uint32_t first_sample)
+                                 uint32_t first_sample, uint8_t gain)
 {
     for (uint32_t i = 0; i < count; ++i) {
         /* A 64-sample sawtooth period represents 250 Hz at 16 kHz. */
         const int32_t phase = (int32_t)((first_sample + i) % 64);
-        samples[i] = (int16_t)((phase - 32) * 256);
+        /* At gain 1 this produces PCM values (phase - 32) * 256. */
+        const int32_t microphone_sample = (phase - 32) * 65536;
+        /* Pack a bounded signed 24-bit value into the high bits of a slot.
+         * Multiplication avoids a left shift of a negative signed value. */
+        const int32_t slot = microphone_sample * 256;
+        samples[i] = pcm16_from_i2s_slot(slot, gain);
     }
 }
 
@@ -74,7 +82,7 @@ static void audio_capture_task(void *arg)
                                        ? remaining
                                        : config->block_samples;
 
-            generate_audio_block(block, count, generated_samples);
+            generate_audio_block(block, count, generated_samples, config->pcm_gain);
 
             /* Consume the PCM locally until the audio queue is introduced. */
             for (uint32_t i = 0; i < count; ++i) {
@@ -113,6 +121,7 @@ esp_err_t audio_capture_init(void)
 
     ESP_LOGI(TAG, "Audio: %" PRIu32 " Hz, %" PRIu32 " channel, PCM16",
              audio_config.sample_rate_hz, audio_config.channels);
+    ESP_LOGI(TAG, "PCM gain: %ux", (unsigned)audio_config.pcm_gain);
     ESP_LOGI(TAG, "Block: %" PRIu32 " samples, %zu bytes",
              audio_config.block_samples, block_bytes);
     ESP_LOGI(TAG, "Recording target: %" PRIu32 " samples, %zu bytes of PCM",
