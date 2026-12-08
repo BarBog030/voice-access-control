@@ -11,31 +11,16 @@
 #include "wav_header.h"
 
 enum {
-    AUDIO_BLOCK_CAPACITY = 1024,
     AUDIO_CAPTURE_STACK_BYTES = 8192,
     AUDIO_CAPTURE_PRIORITY = 2,
 };
 
-typedef struct {
-    uint32_t sample_rate_hz;
-    uint32_t channels;
-    uint32_t block_samples;
-    uint32_t target_samples;
-    uint8_t pcm_gain;
-} audio_config_t;
-
 static const char *TAG = "audio_capture";
 static TaskHandle_t capture_task_handle;
+static QueueHandle_t capture_queue;
+static audio_capture_config_t audio_config;
 
-static const audio_config_t audio_config = {
-    .sample_rate_hz = 16000,
-    .channels = 1,
-    .block_samples = AUDIO_BLOCK_CAPACITY,
-    .target_samples = 80000,
-    .pcm_gain = 1,
-};
-
-static esp_err_t validate_audio_config(const audio_config_t *config)
+static esp_err_t validate_audio_config(const audio_capture_config_t *config)
 {
     if (config == NULL || config->sample_rate_hz != 16000 ||
         config->channels != 1 || config->block_samples == 0 ||
@@ -64,8 +49,8 @@ static void generate_audio_block(int16_t *samples, uint32_t count,
 
 static void audio_capture_task(void *arg)
 {
-    const audio_config_t *config = arg;
-    int16_t block[AUDIO_BLOCK_CAPACITY];
+    const audio_capture_config_t *config = arg;
+    audio_block_t block = {0};
 
     while (1) {
         ESP_LOGI(TAG, "Waiting for a recording request");
@@ -73,7 +58,6 @@ static void audio_capture_task(void *arg)
 
         uint32_t generated_samples = 0;
         uint32_t generated_blocks = 0;
-        int64_t sample_sum = 0;
 
         ESP_LOGI(TAG, "Starting synthetic audio capture");
         while (generated_samples < config->target_samples) {
@@ -82,39 +66,50 @@ static void audio_capture_task(void *arg)
                                        ? remaining
                                        : config->block_samples;
 
-            generate_audio_block(block, count, generated_samples, config->pcm_gain);
+            block.sample_count = count;
+            generate_audio_block(block.samples, count, generated_samples,
+                                 config->pcm_gain);
 
-            /* Consume the PCM locally until the audio queue is introduced. */
-            for (uint32_t i = 0; i < count; ++i) {
-                sample_sum += block[i];
+            /* The queue copies the whole structure before returning success.
+             * Until space is available, this task blocks without polling. */
+            if (xQueueSend(capture_queue, &block, portMAX_DELAY) != pdPASS) {
+                ESP_LOGE(TAG, "Could not send an audio block");
+                break;
             }
 
             generated_samples += count;
             ++generated_blocks;
         }
 
-        ESP_LOGI(TAG, "Capture complete: %" PRIu32 " samples, %" PRIu32
-                     " blocks, sample sum=%" PRId64,
-                 generated_samples, generated_blocks, sample_sum);
+        ESP_LOGI(TAG, "Capture sent: %" PRIu32 " samples, %" PRIu32 " blocks",
+                 generated_samples, generated_blocks);
     }
 }
 
-esp_err_t audio_capture_init(void)
+esp_err_t audio_capture_init(const audio_capture_config_t *config,
+                             QueueHandle_t output_queue)
 {
     if (capture_task_handle != NULL) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    const esp_err_t err = validate_audio_config(&audio_config);
+    if (output_queue == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const esp_err_t err = validate_audio_config(config);
     if (err != ESP_OK) {
         return err;
     }
 
     uint8_t header[WAV_HEADER_SIZE];
-    if (!wav_header_build(header, sizeof(header), audio_config.sample_rate_hz,
-                          audio_config.target_samples)) {
+    if (!wav_header_build(header, sizeof(header), config->sample_rate_hz,
+                          config->target_samples)) {
         return ESP_ERR_INVALID_ARG;
     }
+
+    audio_config = *config;
+    capture_queue = output_queue;
 
     const size_t block_bytes = audio_config.block_samples * sizeof(int16_t);
     const size_t recording_bytes = audio_config.target_samples * sizeof(int16_t);
@@ -138,6 +133,7 @@ esp_err_t audio_capture_init(void)
 
     if (created != pdPASS) {
         capture_task_handle = NULL;
+        capture_queue = NULL;
         return ESP_ERR_NO_MEM;
     }
 
