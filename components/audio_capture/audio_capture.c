@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdatomic.h>
+#include <stdbool.h>
+#include <stdlib.h>
 
 #include "audio_pipeline_config.h"
 #include "esp_log.h"
@@ -19,9 +21,8 @@ static const char *TAG = "audio_capture";
 static TaskHandle_t capture_task_handle;
 static QueueHandle_t capture_queue;
 static audio_capture_config_t audio_config;
-/* Written by capture, read by recorder/app_main, possibly on another core.
- * This stage latches the first runtime failure until the device restarts. */
-static _Atomic esp_err_t capture_error = ESP_OK;
+/* Cancellation is the only control flag shared across the two tasks. */
+static atomic_bool cancel_requested = false;
 
 static esp_err_t validate_audio_config(const audio_capture_config_t *config)
 {
@@ -53,36 +54,38 @@ static void generate_audio_block(int16_t *samples, uint32_t count,
 static void audio_capture_task(void *arg)
 {
     const audio_capture_config_t *config = arg;
-    audio_block_t block = {0};
+    audio_message_t message = {0};
     const TickType_t send_timeout = pdMS_TO_TICKS(AUDIO_QUEUE_SEND_TIMEOUT_MS);
 
     while (1) {
         ESP_LOGI(TAG, "Waiting for a recording request");
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-        if (audio_capture_get_error() != ESP_OK) {
-            ESP_LOGE(TAG, "Capture unavailable after failure; restart required");
-            continue;
-        }
-
         uint32_t generated_samples = 0;
         uint32_t generated_blocks = 0;
+        esp_err_t result = ESP_OK;
+        message.type = AUDIO_MESSAGE_DATA;
+        message.error = 0;
 
         ESP_LOGI(TAG, "Starting synthetic audio capture");
         while (generated_samples < config->target_samples) {
+            if (atomic_load(&cancel_requested)) {
+                result = ESP_FAIL;
+                break;
+            }
             const uint32_t remaining = config->target_samples - generated_samples;
             const uint32_t count = remaining < config->block_samples
                                        ? remaining
                                        : config->block_samples;
 
-            block.sample_count = count;
-            generate_audio_block(block.samples, count, generated_samples,
+            message.block.sample_count = count;
+            generate_audio_block(message.block.samples, count, generated_samples,
                                  config->pcm_gain);
 
             /* Copy the whole structure, waiting a bounded number of ticks.
              * Never drop a block and continue a recording with missing audio. */
-            if (xQueueSend(capture_queue, &block, send_timeout) != pdPASS) {
-                atomic_store(&capture_error, ESP_ERR_TIMEOUT);
+            if (xQueueSend(capture_queue, &message, send_timeout) != pdPASS) {
+                result = ESP_ERR_TIMEOUT;
                 ESP_LOGE(TAG, "Audio queue timeout after %u ms; capture stopped "
                              "at %" PRIu32 " samples, %" PRIu32 " blocks",
                          (unsigned)AUDIO_QUEUE_SEND_TIMEOUT_MS,
@@ -94,9 +97,25 @@ static void audio_capture_task(void *arg)
             ++generated_blocks;
         }
 
-        if (audio_capture_get_error() == ESP_OK) {
-            ESP_LOGI(TAG, "Capture sent: %" PRIu32 " samples, %" PRIu32 " blocks",
-                     generated_samples, generated_blocks);
+        if (result == ESP_OK && atomic_load(&cancel_requested)) {
+            result = ESP_FAIL;
+        }
+        /* Stop/release the real microphone here when it is implemented.
+         * No source work or shared flag reset may follow the terminal send:
+         * recorder can accept a new request as soon as it consumes this item. */
+        message.type = result == ESP_OK ? AUDIO_MESSAGE_END : AUDIO_MESSAGE_ERROR;
+        message.error = result;
+        message.block.sample_count = 0;
+        ESP_LOGI(TAG, "Capture stopped: %" PRIu32 " samples, %" PRIu32
+                     " blocks, result=%s",
+                 generated_samples, generated_blocks, esp_err_to_name(result));
+
+        /* Terminal delivery must not fail just because the data queue is full.
+         * Recorder always drains, including after its own error/cancellation,
+         * and never waits for the source before making room in the queue. */
+        if (xQueueSend(capture_queue, &message, portMAX_DELAY) != pdPASS) {
+            ESP_LOGE(TAG, "Terminal audio message could not be delivered");
+            abort();
         }
     }
 }
@@ -161,16 +180,12 @@ esp_err_t audio_capture_request(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    const esp_err_t err = audio_capture_get_error();
-    if (err != ESP_OK) {
-        return err;
-    }
-
+    atomic_store(&cancel_requested, false);
     xTaskNotifyGive(capture_task_handle);
     return ESP_OK;
 }
 
-esp_err_t audio_capture_get_error(void)
+void audio_capture_cancel(void)
 {
-    return atomic_load(&capture_error);
+    atomic_store(&cancel_requested, true);
 }

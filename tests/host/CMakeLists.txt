@@ -23,6 +23,18 @@ add_executable(pcm16_tests pcm16_test.c)
 target_link_libraries(pcm16_tests PRIVATE audio_format)
 target_compile_options(pcm16_tests PRIVATE -Wall -Wextra -Werror)
 
+set(RECORDER_DIR "${CMAKE_CURRENT_LIST_DIR}/../../main")
+add_library(recorder_session STATIC "${RECORDER_DIR}/recorder_session.c")
+target_include_directories(recorder_session PUBLIC
+    "${RECORDER_DIR}"
+    "${CMAKE_CURRENT_LIST_DIR}/../../components/audio_capture/include"
+)
+target_compile_options(recorder_session PRIVATE -Wall -Wextra -Werror)
+
+add_executable(recorder_session_tests recorder_session_test.c)
+target_link_libraries(recorder_session_tests PRIVATE recorder_session)
+target_compile_options(recorder_session_tests PRIVATE -Wall -Wextra -Werror)
+
 enable_testing()
 add_test(NAME wav_five_seconds COMMAND wav_header_tests five_seconds)
 add_test(NAME wav_empty_and_short COMMAND wav_header_tests empty_and_short)
@@ -34,3 +46,8 @@ add_test(NAME pcm16_signed_rounding COMMAND pcm16_tests signed_rounding)
 add_test(NAME pcm16_saturation COMMAND pcm16_tests saturation)
 add_test(NAME pcm16_slot_layout COMMAND pcm16_tests slot_layout)
 add_test(NAME pcm16_gain COMMAND pcm16_tests gain)
+add_test(NAME session_complete COMMAND recorder_session_tests complete)
+add_test(NAME session_terminal_failures COMMAND recorder_session_tests terminal_failures)
+add_test(NAME session_invalid_blocks COMMAND recorder_session_tests invalid_blocks)
+add_test(NAME session_message_validation COMMAND recorder_session_tests message_validation)
+add_test(NAME session_recovery COMMAND recorder_session_tests recovery)

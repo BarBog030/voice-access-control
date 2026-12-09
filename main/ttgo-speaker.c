@@ -1,4 +1,3 @@
-#include "audio_capture.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "recorder.h"
@@ -16,7 +15,7 @@ void app_main(void)
     }
 
     ESP_LOGI(TAG, "Requesting one synthetic recording");
-    err = audio_capture_request();
+    err = recorder_request();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Recording request failed: %s", esp_err_to_name(err));
     }
