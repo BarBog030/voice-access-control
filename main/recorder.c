@@ -4,16 +4,15 @@
 #include <stdlib.h>
 
 #include "audio_capture.h"
+#include "audio_pipeline_config.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 
-enum {
-    AUDIO_QUEUE_LENGTH = 4,
-    RECORDER_STACK_BYTES = 8192,
-    RECORDER_PRIORITY = 2,
-};
+_Static_assert(AUDIO_QUEUE_LENGTH > 0, "Audio queue must hold at least one block");
+_Static_assert(pdMS_TO_TICKS(AUDIO_QUEUE_RECEIVE_TIMEOUT_MS) > 0,
+               "Queue receive timeout must be at least one RTOS tick");
 
 static const char *TAG = "recorder";
 static QueueHandle_t audio_queue;
@@ -27,6 +26,25 @@ static const audio_capture_config_t recording_config = {
     .pcm_gain = 1,
 };
 
+static void check_capture_error(uint32_t received_samples)
+{
+    const esp_err_t err = audio_capture_get_error();
+    if (err == ESP_OK) {
+        return;
+    }
+
+    /* A failed producer sends no further blocks. Discard its queued tail.
+     * The diagnostic receiver stays stopped until restart; session recovery
+     * and in-band END/ERROR messages will be introduced in stage 8. */
+    xQueueReset(audio_queue);
+    ESP_LOGE(TAG, "Recording rejected after %" PRIu32 " received samples: %s; "
+                 "queued audio discarded, restart required",
+             received_samples, esp_err_to_name(err));
+    while (1) {
+        vTaskSuspend(NULL);
+    }
+}
+
 static void recorder_task(void *arg)
 {
     const audio_capture_config_t *config = arg;
@@ -34,12 +52,18 @@ static void recorder_task(void *arg)
     uint32_t received_samples = 0;
     uint32_t received_blocks = 0;
     int64_t sample_sum = 0;
+    const TickType_t receive_timeout =
+        pdMS_TO_TICKS(AUDIO_QUEUE_RECEIVE_TIMEOUT_MS);
 
     while (1) {
-        
-        if (xQueueReceive(audio_queue, &block, portMAX_DELAY) != pdTRUE) {
-            ESP_LOGE(TAG, "Could not receive an audio block");
-            abort();
+        check_capture_error(received_samples);
+        const BaseType_t received = xQueueReceive(audio_queue, &block,
+                                                  receive_timeout);
+        check_capture_error(received_samples);
+        if (received != pdTRUE) {
+            /* An idle timeout only gives us a chance to check capture_error.
+             * It is neither a failed recording nor an end-of-stream marker. */
+            continue;
         }
 
         const uint32_t remaining = config->target_samples - received_samples;
@@ -48,7 +72,7 @@ static void recorder_task(void *arg)
             block.sample_count > AUDIO_BLOCK_CAPACITY ||
             block.sample_count > remaining) {
             /* A broken internal contract is fatal at this diagnostic stage.
-             * Session cancellation and recovery will follow in stages 7-8. */
+             * Recovery from a malformed stream will follow in stage 8. */
             ESP_LOGE(TAG, "Invalid audio block: %" PRIu32 " samples",
                      block.sample_count);
             abort();
@@ -110,6 +134,14 @@ esp_err_t recorder_init(void)
     }
 
     ESP_LOGI(TAG, "Audio queue: %u items, %zu bytes per item",
-             AUDIO_QUEUE_LENGTH, sizeof(audio_block_t));
+             (unsigned)AUDIO_QUEUE_LENGTH, sizeof(audio_block_t));
+    const size_t queue_storage_bytes = AUDIO_QUEUE_LENGTH * sizeof(audio_block_t);
+    const size_t stack_bytes = AUDIO_CAPTURE_STACK_BYTES + RECORDER_STACK_BYTES;
+    ESP_LOGI(TAG, "Pipeline storage: %zu bytes queue + %zu bytes task stacks "
+                 "= %zu bytes (excludes kernel/allocator overhead)",
+             queue_storage_bytes, stack_bytes, queue_storage_bytes + stack_bytes);
+    ESP_LOGI(TAG, "Queue send wait: %u ms; receiver error check wait: %u ms",
+             (unsigned)AUDIO_QUEUE_SEND_TIMEOUT_MS,
+             (unsigned)AUDIO_QUEUE_RECEIVE_TIMEOUT_MS);
     return ESP_OK;
 }

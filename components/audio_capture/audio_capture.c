@@ -3,22 +3,25 @@
 #include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdatomic.h>
 
+#include "audio_pipeline_config.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "pcm16.h"
 #include "wav_header.h"
 
-enum {
-    AUDIO_CAPTURE_STACK_BYTES = 8192,
-    AUDIO_CAPTURE_PRIORITY = 2,
-};
+_Static_assert(pdMS_TO_TICKS(AUDIO_QUEUE_SEND_TIMEOUT_MS) > 0,
+               "Queue send timeout must be at least one RTOS tick");
 
 static const char *TAG = "audio_capture";
 static TaskHandle_t capture_task_handle;
 static QueueHandle_t capture_queue;
 static audio_capture_config_t audio_config;
+/* Written by capture, read by recorder/app_main, possibly on another core.
+ * This stage latches the first runtime failure until the device restarts. */
+static _Atomic esp_err_t capture_error = ESP_OK;
 
 static esp_err_t validate_audio_config(const audio_capture_config_t *config)
 {
@@ -51,10 +54,16 @@ static void audio_capture_task(void *arg)
 {
     const audio_capture_config_t *config = arg;
     audio_block_t block = {0};
+    const TickType_t send_timeout = pdMS_TO_TICKS(AUDIO_QUEUE_SEND_TIMEOUT_MS);
 
     while (1) {
         ESP_LOGI(TAG, "Waiting for a recording request");
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        if (audio_capture_get_error() != ESP_OK) {
+            ESP_LOGE(TAG, "Capture unavailable after failure; restart required");
+            continue;
+        }
 
         uint32_t generated_samples = 0;
         uint32_t generated_blocks = 0;
@@ -70,10 +79,14 @@ static void audio_capture_task(void *arg)
             generate_audio_block(block.samples, count, generated_samples,
                                  config->pcm_gain);
 
-            /* The queue copies the whole structure before returning success.
-             * Until space is available, this task blocks without polling. */
-            if (xQueueSend(capture_queue, &block, portMAX_DELAY) != pdPASS) {
-                ESP_LOGE(TAG, "Could not send an audio block");
+            /* Copy the whole structure, waiting a bounded number of ticks.
+             * Never drop a block and continue a recording with missing audio. */
+            if (xQueueSend(capture_queue, &block, send_timeout) != pdPASS) {
+                atomic_store(&capture_error, ESP_ERR_TIMEOUT);
+                ESP_LOGE(TAG, "Audio queue timeout after %u ms; capture stopped "
+                             "at %" PRIu32 " samples, %" PRIu32 " blocks",
+                         (unsigned)AUDIO_QUEUE_SEND_TIMEOUT_MS,
+                         generated_samples, generated_blocks);
                 break;
             }
 
@@ -81,8 +94,10 @@ static void audio_capture_task(void *arg)
             ++generated_blocks;
         }
 
-        ESP_LOGI(TAG, "Capture sent: %" PRIu32 " samples, %" PRIu32 " blocks",
-                 generated_samples, generated_blocks);
+        if (audio_capture_get_error() == ESP_OK) {
+            ESP_LOGI(TAG, "Capture sent: %" PRIu32 " samples, %" PRIu32 " blocks",
+                     generated_samples, generated_blocks);
+        }
     }
 }
 
@@ -146,6 +161,16 @@ esp_err_t audio_capture_request(void)
         return ESP_ERR_INVALID_STATE;
     }
 
+    const esp_err_t err = audio_capture_get_error();
+    if (err != ESP_OK) {
+        return err;
+    }
+
     xTaskNotifyGive(capture_task_handle);
     return ESP_OK;
+}
+
+esp_err_t audio_capture_get_error(void)
+{
+    return atomic_load(&capture_error);
 }

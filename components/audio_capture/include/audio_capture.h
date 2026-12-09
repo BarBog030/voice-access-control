@@ -20,5 +20,11 @@ esp_err_t audio_capture_init(const audio_capture_config_t *config,
                              QueueHandle_t output_queue);
 
 /** Signal a session after initialization. Call from task context; does not wait
- *  for completion. Notifications are not a queue of recording jobs. */
+ *  for completion. Notifications are not a queue of recording jobs.
+ *  A latched runtime failure rejects subsequent requests until restart. */
 esp_err_t audio_capture_request(void);
+
+/** Read the latched runtime error safely across tasks/cores. ESP_OK means no
+ *  runtime failure recorded; it does not mean the session has completed.
+ *  Initialization failures are returned separately by audio_capture_init(). */
+esp_err_t audio_capture_get_error(void);
