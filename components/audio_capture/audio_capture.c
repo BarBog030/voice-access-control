@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <math.h>
 
 #include "audio_pipeline_config.h"
 #include "esp_log.h"
@@ -13,6 +14,9 @@
 #include "freertos/task.h"
 #include "pcm16.h"
 #include "wav_header.h"
+#include "esp_timer.h"
+#include "microphone.h"
+#include "sdkconfig.h"
 
 _Static_assert(pdMS_TO_TICKS(AUDIO_QUEUE_SEND_TIMEOUT_MS) > 0,
                "Queue send timeout must be at least one RTOS tick");
@@ -36,8 +40,32 @@ static esp_err_t validate_audio_config(const audio_capture_config_t *config)
     return ESP_OK;
 }
 
+typedef struct {
+    uint64_t sum_squares;
+    int64_t sum;
+    uint32_t samples;
+    uint32_t peak;
+    uint32_t clipped;
+} audio_statistics_t;
+
+static int16_t convert_sample(int32_t slot, uint8_t gain, audio_statistics_t *statistics)
+{
+    bool clipped = false;
+    const int16_t pcm = pcm16_from_i2s_slot_with_clipping(slot, gain, &clipped);
+    const int32_t value = pcm;
+    const uint32_t magnitude = value < 0 ? (uint32_t)-value : (uint32_t)value;
+    if (magnitude > statistics->peak) statistics->peak = magnitude;
+    statistics->sum_squares += (uint64_t)((int64_t)value * value);
+    statistics->sum += value;
+    ++statistics->samples;
+    statistics->clipped += clipped;
+    return pcm;
+}
+
+#if CONFIG_TTGO_AUDIO_GENERATOR
 static void generate_audio_block(int16_t *samples, uint32_t count,
-                                 uint32_t first_sample, uint8_t gain)
+                                 uint32_t first_sample, uint8_t gain,
+                                 audio_statistics_t *statistics)
 {
     for (uint32_t i = 0; i < count; ++i) {
         /* A 64-sample sawtooth period represents 250 Hz at 16 kHz. */
@@ -47,9 +75,32 @@ static void generate_audio_block(int16_t *samples, uint32_t count,
         /* Pack a bounded signed 24-bit value into the high bits of a slot.
          * Multiplication avoids a left shift of a negative signed value. */
         const int32_t slot = microphone_sample * 256;
-        samples[i] = pcm16_from_i2s_slot(slot, gain);
+        samples[i] = convert_sample(slot, gain, statistics);
     }
 }
+#else
+static esp_err_t read_microphone_samples(int16_t *samples, uint32_t count, uint8_t gain,
+                                         audio_statistics_t *statistics, int64_t deadline)
+{
+    int32_t slots[256];
+    for (uint32_t offset = 0; offset < count;) {
+        if (atomic_load(&cancel_requested)) return ESP_FAIL;
+        if (esp_timer_get_time() >= deadline) return ESP_ERR_TIMEOUT;
+        const uint32_t remaining = count - offset;
+        size_t received = 0;
+        const esp_err_t err = microphone_read(slots, remaining < 256 ? remaining : 256,
+                                              &received);
+        if (err != ESP_OK) return err;
+        if (samples != NULL) {
+            for (size_t i = 0; i < received; ++i) {
+                samples[offset + i] = convert_sample(slots[i], gain, statistics);
+            }
+        }
+        offset += received;
+    }
+    return ESP_OK;
+}
+#endif
 
 static void audio_capture_task(void *arg)
 {
@@ -66,11 +117,28 @@ static void audio_capture_task(void *arg)
         esp_err_t result = ESP_OK;
         message.type = AUDIO_MESSAGE_DATA;
         message.error = 0;
+        audio_statistics_t statistics = {0};
+        const int64_t started = esp_timer_get_time();
+        const int64_t deadline = started + 8000000;
 
+#if CONFIG_TTGO_AUDIO_GENERATOR
+        TickType_t pacing_tick = xTaskGetTickCount();
+        TickType_t previous_target_tick = 0;
         ESP_LOGI(TAG, "Starting synthetic audio capture");
-        while (generated_samples < config->target_samples) {
+#else
+        ESP_LOGI(TAG, "Starting INMP441 capture; discarding 4096 startup samples");
+        result = microphone_start(config->sample_rate_hz);
+        if (result == ESP_OK) {
+            result = read_microphone_samples(NULL, 4096, config->pcm_gain, NULL, deadline);
+        }
+#endif
+        while (result == ESP_OK && generated_samples < config->target_samples) {
             if (atomic_load(&cancel_requested)) {
                 result = ESP_FAIL;
+                break;
+            }
+            if (esp_timer_get_time() >= deadline) {
+                result = ESP_ERR_TIMEOUT;
                 break;
             }
             const uint32_t remaining = config->target_samples - generated_samples;
@@ -79,8 +147,14 @@ static void audio_capture_task(void *arg)
                                        : config->block_samples;
 
             message.block.sample_count = count;
+#if CONFIG_TTGO_AUDIO_GENERATOR
             generate_audio_block(message.block.samples, count, generated_samples,
-                                 config->pcm_gain);
+                                 config->pcm_gain, &statistics);
+#else
+            result = read_microphone_samples(message.block.samples, count, config->pcm_gain,
+                                             &statistics, deadline);
+            if (result != ESP_OK) break;
+#endif
 
             /* Copy the whole structure, waiting a bounded number of ticks.
              * Never drop a block and continue a recording with missing audio. */
@@ -95,20 +169,42 @@ static void audio_capture_task(void *arg)
 
             generated_samples += count;
             ++generated_blocks;
+#if CONFIG_TTGO_AUDIO_GENERATOR
+            /* Match the sensor's average data rate. Cumulative rounding avoids
+             * turning every 64 ms block into 60 ms at a 100 Hz RTOS tick. */
+            const TickType_t target_tick = (TickType_t)(
+                ((uint64_t)generated_samples * configTICK_RATE_HZ + config->sample_rate_hz - 1) /
+                config->sample_rate_hz);
+            if (target_tick > previous_target_tick) {
+                xTaskDelayUntil(&pacing_tick, target_tick - previous_target_tick);
+                previous_target_tick = target_tick;
+            }
+#endif
         }
 
         if (result == ESP_OK && atomic_load(&cancel_requested)) {
             result = ESP_FAIL;
         }
-        /* Stop/release the real microphone here when it is implemented.
-         * No source work or shared flag reset may follow the terminal send:
-         * recorder can accept a new request as soon as it consumes this item. */
+#if CONFIG_TTGO_AUDIO_MICROPHONE
+        const esp_err_t stop_error = microphone_stop();
+        if (result == ESP_OK) result = stop_error;
+#endif
+        if (statistics.samples != 0) {
+            ESP_LOGI(TAG, "Signal: processed=%" PRIu32 " peak=%" PRIu32
+                         " RMS=%.1f mean=%.1f clipped=%" PRIu32 "; elapsed=%" PRId64 " ms",
+                     statistics.samples, statistics.peak,
+                     sqrt((double)statistics.sum_squares / statistics.samples),
+                     (double)statistics.sum / statistics.samples, statistics.clipped,
+                     (esp_timer_get_time() - started) / 1000);
+        }
+        /* No source work or shared flag reset may follow the terminal send. */
         message.type = result == ESP_OK ? AUDIO_MESSAGE_END : AUDIO_MESSAGE_ERROR;
         message.error = result;
         message.block.sample_count = 0;
         ESP_LOGI(TAG, "Capture stopped: %" PRIu32 " samples, %" PRIu32
                      " blocks, result=%s",
                  generated_samples, generated_blocks, esp_err_to_name(result));
+        ESP_LOGI(TAG, "Capture stack free: %u B", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 
         /* Terminal delivery must not fail just because the data queue is full.
          * Recorder always drains, including after its own error/cancellation,

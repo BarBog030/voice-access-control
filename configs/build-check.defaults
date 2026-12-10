@@ -1,0 +1,4 @@
+# Documentation-only credentials. Compile/link networking without real secrets.
+CONFIG_TTGO_WIFI_SSID="build-only"
+CONFIG_TTGO_WIFI_PASSWORD="build-only-password"
+CONFIG_TTGO_API_URL="http://192.0.2.1:8000/authenticate"

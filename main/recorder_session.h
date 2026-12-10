@@ -16,6 +16,7 @@ typedef enum {
     RECORDER_ERROR_INVALID_BLOCK,
     RECORDER_ERROR_INCOMPLETE,
     RECORDER_ERROR_CAPTURE,
+    RECORDER_ERROR_STORAGE,
 } recorder_error_t;
 
 typedef enum {
@@ -42,3 +43,5 @@ recorder_action_t recorder_session_accept(recorder_session_t *session,
                                           const audio_message_t *message);
 /** Call only after handling the terminal result and releasing session resources. */
 bool recorder_session_finish(recorder_session_t *session);
+/** Fail from the consumer (e.g. disk full), then keep receiving to END/ERROR. */
+recorder_action_t recorder_session_fail(recorder_session_t *session, recorder_error_t error);

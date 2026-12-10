@@ -1,10 +1,13 @@
 #pragma once
+#include <stdint.h>
 
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 
 /** Create the audio message queue and both tasks. Call once at startup. */
 esp_err_t recorder_init(void);
+/** Startup diagnostics only, before enabling the button; blocks without spinning. */
+esp_err_t recorder_wait_idle(uint32_t timeout_ms);
 
 /** Request one session from task context. Returns ESP_ERR_INVALID_STATE before
  *  initialization or while a request/session is already in flight.

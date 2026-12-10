@@ -88,6 +88,22 @@ static bool test_gain(void)
     return true;
 }
 
+static bool test_clipping_report(void)
+{
+    bool clipped = true;
+    CHECK(pcm16_from_i2s_slot_with_clipping(INT32_MAX, 1, &clipped) == INT16_MAX);
+    CHECK(!clipped); /* Exactly full scale does not require limiting. */
+    CHECK(pcm16_from_i2s_slot_with_clipping(INT32_MIN, 1, &clipped) == INT16_MIN);
+    CHECK(!clipped);
+    CHECK(pcm16_from_i2s_slot_with_clipping(INT32_MAX, 2, &clipped) == INT16_MAX);
+    CHECK(clipped);
+    CHECK(pcm16_from_i2s_slot_with_clipping(INT32_MIN, 2, &clipped) == INT16_MIN);
+    CHECK(clipped);
+    CHECK(pcm16_from_i2s_slot_with_clipping(-65537, 1, &clipped) == -2);
+    CHECK(!clipped);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     static const struct {
@@ -99,6 +115,7 @@ int main(int argc, char **argv)
         {"saturation", test_saturation},
         {"slot_layout", test_slot_layout},
         {"gain", test_gain},
+        {"clipping_report", test_clipping_report},
     };
 
     if (argc != 2) {

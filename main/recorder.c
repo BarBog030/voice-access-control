@@ -11,7 +11,14 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "recorder_session.h"
+#include "recording_file.h"
+#include "recording_storage.h"
 #include "sdkconfig.h"
+#include "audio_upload.h"
+#include "wifi_connection.h"
+#include "esp_heap_caps.h"
+#include "identification_result.h"
+#include "display.h"
 
 _Static_assert(AUDIO_QUEUE_LENGTH > 0, "Audio queue must hold at least one block");
 _Static_assert(ATOMIC_BOOL_LOCK_FREE == 2,
@@ -40,7 +47,8 @@ typedef struct {
 } diagnostic_result_t;
 
 static QueueHandle_t diagnostic_results;
-enum { DIAGNOSTIC_PAUSE_MS = 200, DIAGNOSTIC_RESULT_TIMEOUT_MS = 2000 };
+enum { DIAGNOSTIC_PAUSE_MS = 200, DIAGNOSTIC_QUEUE_PAUSE_MS = 1000,
+       DIAGNOSTIC_RESULT_TIMEOUT_MS = 45000 };
 _Static_assert((unsigned)DIAGNOSTIC_PAUSE_MS > (unsigned)AUDIO_QUEUE_SEND_TIMEOUT_MS,
                "Diagnostic receiver pause must outlast the DATA timeout");
 #endif
@@ -50,16 +58,49 @@ static const audio_capture_config_t recording_config = {
     .channels = 1,
     .block_samples = AUDIO_BLOCK_CAPACITY,
     .target_samples = 80000,
-    .pcm_gain = 1,
+    .pcm_gain = CONFIG_TTGO_PCM_GAIN,
 };
+
+static esp_err_t upload_recording(upload_response_t *response)
+{
+    esp_err_t upload_error = wifi_connection_wait(15000);
+    if (upload_error == ESP_OK) {
+        upload_error = audio_upload(CONFIG_TTGO_API_URL, RECORDING_PATH, response);
+        ESP_LOGI(TAG, "HTTP status=%d, response=%.*s", response->status_code,
+                 (int)response->body_length, response->body);
+    }
+    if (upload_error != ESP_OK) {
+        ESP_LOGE(TAG, "Upload failed: %s", esp_err_to_name(upload_error));
+        display_show(DISPLAY_ERROR, "UPLOAD FAILED");
+    } else {
+        identification_result_t result;
+        if (!identification_result_parse(response->body, response->body_length, &result)) {
+            upload_error = ESP_ERR_INVALID_RESPONSE;
+            ESP_LOGE(TAG, "Invalid identification response");
+            display_show(DISPLAY_ERROR, "SERVER RESPONSE");
+        } else if (result.authenticated) {
+            ESP_LOGI(TAG, "Authenticated: %s", result.matched_user);
+            display_show(DISPLAY_ACCEPTED, result.matched_user);
+        } else {
+            ESP_LOGI(TAG, "Speaker rejected");
+            display_show(DISPLAY_REJECTED, "TRY AGAIN");
+        }
+    }
+    return upload_error;
+}
 
 static void recorder_task(void *arg)
 {
     const audio_capture_config_t *config = arg;
     audio_message_t message;
     recorder_session_t session = {0};
+    recording_file_t file = {0};
+    static upload_response_t response; /* Sole owner: recorder_task; not on its stack. */
+    uint32_t completed_sessions = 0;
+    uint32_t recording_failures = 0, upload_failures = 0;
 
     while (1) {
+        display_show(DISPLAY_READY, "PRESS BUTTON");
         const uint32_t request = ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 #if CONFIG_TTGO_RECORDER_SELF_TEST
         /* Regular Give notifications carry 1. Tests send an explicit value.
@@ -75,27 +116,42 @@ static void recorder_task(void *arg)
             continue;
         }
         ESP_LOGI(TAG, "Session: IDLE -> RECORDING");
+        display_show(DISPLAY_PREPARING, "");
+        if (recording_storage_prepare(44 + (size_t)config->target_samples * 2) != ESP_OK ||
+            !recording_file_open(&file, RECORDING_PATH, config->sample_rate_hz,
+                                  config->target_samples)) {
+            ESP_LOGE(TAG, "Could not open recording file");
+            session.error = RECORDER_ERROR_STORAGE;
+            session.state = RECORDER_FINALIZING;
+            goto finalize;
+        }
 #if CONFIG_TTGO_RECORDER_SELF_TEST
         if (diagnostic == DIAGNOSTIC_BUSY) {
             vTaskDelay(pdMS_TO_TICKS(DIAGNOSTIC_PAUSE_MS));
         }
 #endif
+        display_show(DISPLAY_RECORDING, "5 SECONDS");
         const esp_err_t err = audio_capture_request();
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Capture start failed: %s", esp_err_to_name(err));
-            session = (recorder_session_t){0};
-            atomic_store(&request_available, true);
-            continue;
+            session.error = RECORDER_ERROR_CAPTURE;
+            session.capture_error = err;
+            session.state = RECORDER_FINALIZING;
+            goto finalize;
         }
 
 #if CONFIG_TTGO_RECORDER_SELF_TEST
         if (diagnostic == DIAGNOSTIC_QUEUE_TIMEOUT) {
-            vTaskDelay(pdMS_TO_TICKS(DIAGNOSTIC_PAUSE_MS));
+            vTaskDelay(pdMS_TO_TICKS(DIAGNOSTIC_QUEUE_PAUSE_MS));
         }
         bool inject_invalid_data = diagnostic == DIAGNOSTIC_INVALID_DATA;
 #endif
         recorder_action_t action;
+        TickType_t maximum_write_ticks = 0;
+        UBaseType_t maximum_queue_depth = 0;
         do {
+            const UBaseType_t depth = uxQueueMessagesWaiting(audio_queue);
+            if (depth > maximum_queue_depth) maximum_queue_depth = depth;
             if (xQueueReceive(audio_queue, &message, portMAX_DELAY) != pdTRUE) {
                 ESP_LOGE(TAG, "Audio queue receive failed");
                 abort();
@@ -107,23 +163,74 @@ static void recorder_task(void *arg)
             }
 #endif
             action = recorder_session_accept(&session, &message);
+            if (message.type == AUDIO_MESSAGE_DATA && session.state == RECORDER_RECORDING) {
+                const TickType_t before = xTaskGetTickCount();
+                const bool written = recording_file_write(&file, message.block.samples,
+                                                           message.block.sample_count);
+                const TickType_t elapsed = xTaskGetTickCount() - before;
+                if (elapsed > maximum_write_ticks) maximum_write_ticks = elapsed;
+                if (!written) {
+                    action = recorder_session_fail(&session, RECORDER_ERROR_STORAGE);
+                }
+            }
             if (action == RECORDER_CANCEL_CAPTURE) {
                 ESP_LOGW(TAG, "Session: RECORDING -> DRAINING, error=%d",
                          (int)session.error);
                 audio_capture_cancel();
             }
         } while (action != RECORDER_FINISHED);
+        ESP_LOGI(TAG, "Storage: max block write=%lu ms, observed queue=%u/%u",
+                 (unsigned long)(maximum_write_ticks * portTICK_PERIOD_MS),
+                 (unsigned)maximum_queue_depth, (unsigned)AUDIO_QUEUE_LENGTH);
 
-        /* The terminal message confirms the source is stopped. All earlier
-         * DATA has been received/discarded in FIFO order. Future WAV cleanup
-         * and upload belong here, before reopening admission to new requests. */
+finalize:
+        /* Source is stopped (or was never started). Keep admission closed
+         * through file finalization and, later, upload. */
         ESP_LOGI(TAG, "Session: FINALIZING");
+        display_show(DISPLAY_FINALIZING, "");
+        if (session.error == RECORDER_ERROR_NONE) {
+            if (!recording_file_finish(&file)) {
+                session.error = RECORDER_ERROR_STORAGE;
+            } else {
+                ESP_LOGI(TAG, "WAV closed: %s, %" PRIu32 " bytes",
+                         RECORDING_PATH, 44 + config->target_samples * 2);
+#if CONFIG_TTGO_AUDIO_GENERATOR
+                if (!recording_file_verify_generator(RECORDING_PATH, config->sample_rate_hz,
+                                                     config->target_samples, config->pcm_gain)) {
+                    ESP_LOGE(TAG, "WAV readback failed");
+                    session.error = RECORDER_ERROR_STORAGE;
+                } else {
+                    ESP_LOGI(TAG, "WAV READBACK PASS: header, all PCM samples and EOF");
+                }
+#endif
+            }
+        }
+        if (session.error != RECORDER_ERROR_NONE) {
+            recording_file_abort(&file);
+        }
         if (session.error == RECORDER_ERROR_NONE) {
             ESP_LOGI(TAG, "Recording complete: %" PRIu32 " samples, %" PRIu32
                          " blocks, sample sum=%" PRId64,
                      session.received_samples, session.received_blocks,
                      session.sample_sum);
+            if (CONFIG_TTGO_API_URL[0] != '\0') {
+#if CONFIG_TTGO_RECORDER_SELF_TEST
+                if (diagnostic == DIAGNOSTIC_NONE)
+#endif
+                {
+                    ESP_LOGI(TAG, "Phase: UPLOADING (recording admission remains closed)");
+                    display_show(DISPLAY_UPLOADING, "");
+                    if (upload_recording(&response) != ESP_OK) ++upload_failures;
+                    vTaskDelay(pdMS_TO_TICKS(CONFIG_TTGO_RESULT_HOLD_MS));
+                }
+            } else {
+                display_show(DISPLAY_SAVED, "SAVED LOCALLY");
+                vTaskDelay(pdMS_TO_TICKS(CONFIG_TTGO_RESULT_HOLD_MS));
+            }
         } else {
+            ++recording_failures;
+            display_show(DISPLAY_ERROR, "RECORDING FAILED");
+            vTaskDelay(pdMS_TO_TICKS(CONFIG_TTGO_RESULT_HOLD_MS));
             ESP_LOGE(TAG, "Recording rejected: error=%d, capture=%" PRId32
                          ", received=%" PRIu32 " samples",
                      (int)session.error, session.capture_error,
@@ -133,6 +240,12 @@ static void recorder_task(void *arg)
             abort();
         }
         ESP_LOGI(TAG, "Session: FINALIZING -> IDLE");
+        ++completed_sessions;
+        ESP_LOGI(TAG, "Diagnostics: sessions=%" PRIu32 " record_errors=%" PRIu32
+                     " upload_errors=%" PRIu32 " heap=%zu minimum=%zu recorder_stack_free=%u B",
+                 completed_sessions, recording_failures, upload_failures, heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                 heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
+                 (unsigned)uxTaskGetStackHighWaterMark(NULL));
         /* Do not clear task notifications here: a newly accepted request may
          * arrive immediately after this store, before the next wait. */
         atomic_store(&request_available, true);
@@ -228,6 +341,16 @@ esp_err_t recorder_request(void)
         return ESP_ERR_INVALID_STATE;
     }
     xTaskNotifyGive(recorder_task_handle);
+    return ESP_OK;
+}
+
+esp_err_t recorder_wait_idle(uint32_t timeout_ms)
+{
+    const TickType_t started = xTaskGetTickCount();
+    while (!atomic_load(&request_available)) {
+        if (xTaskGetTickCount() - started >= pdMS_TO_TICKS(timeout_ms)) return ESP_ERR_TIMEOUT;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
     return ESP_OK;
 }
 

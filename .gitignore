@@ -3,4 +3,7 @@
 /managed_components/
 /sdkconfig
 /sdkconfig.old
+/sdkconfig.local.defaults
+/sdkconfig.local.defaults.old
 /.vscode/
+__pycache__/

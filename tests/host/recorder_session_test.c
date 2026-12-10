@@ -186,6 +186,24 @@ static bool test_recovery(void)
     return true;
 }
 
+static bool test_storage_failure(void)
+{
+    recorder_session_t session = {0};
+    CHECK(recorder_session_begin(&session, 4, 4));
+    CHECK(recorder_session_fail(&session, RECORDER_ERROR_STORAGE) == RECORDER_CANCEL_CAPTURE);
+    CHECK(session.state == RECORDER_DRAINING);
+    audio_message_t message = {.type = AUDIO_MESSAGE_DATA, .block.sample_count = 4};
+    CHECK(recorder_session_accept(&session, &message) == RECORDER_CONTINUE);
+    CHECK(session.received_samples == 0);
+    message = (audio_message_t){.type = AUDIO_MESSAGE_ERROR, .error = 123};
+    CHECK(recorder_session_accept(&session, &message) == RECORDER_FINISHED);
+    CHECK(session.error == RECORDER_ERROR_STORAGE && session.capture_error == 123);
+    CHECK(recorder_session_finish(&session));
+    CHECK(recorder_session_begin(&session, 4, 4));
+    CHECK(session.error == RECORDER_ERROR_NONE);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     static const struct {
@@ -197,6 +215,7 @@ int main(int argc, char **argv)
         {"invalid_blocks", test_invalid_blocks},
         {"message_validation", test_message_validation},
         {"recovery", test_recovery},
+        {"storage_failure", test_storage_failure},
     };
     if (argc != 2) {
         fprintf(stderr, "Usage: %s <test-name>\n", argv[0]);

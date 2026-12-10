@@ -25,6 +25,14 @@ static recorder_action_t reject_data(recorder_session_t *session,
     return RECORDER_CANCEL_CAPTURE;
 }
 
+recorder_action_t recorder_session_fail(recorder_session_t *session, recorder_error_t error)
+{
+    if (session == NULL || session->state != RECORDER_RECORDING || error == RECORDER_ERROR_NONE) {
+        return RECORDER_CONTINUE;
+    }
+    return reject_data(session, error);
+}
+
 recorder_action_t recorder_session_accept(recorder_session_t *session,
                                           const audio_message_t *message)
 {
