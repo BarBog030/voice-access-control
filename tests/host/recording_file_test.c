@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #condition); \
@@ -43,6 +44,11 @@ int main(void)
     CHECK(recording_file_write(&file, samples, 2));
     CHECK(!recording_file_finish(&file));
     CHECK(access(temporary, F_OK) != 0 && access(path, F_OK) == 0);
+    readback = fopen(path, "rb");
+    unsigned char preserved[sizeof(bytes)];
+    CHECK(readback != NULL && fread(preserved, 1, sizeof(preserved), readback) == sizeof(preserved));
+    CHECK(memcmp(preserved, bytes, sizeof(bytes)) == 0 && fgetc(readback) == EOF);
+    CHECK(fclose(readback) == 0);
     CHECK(recording_file_open(&file, path, 16000, 4));
     recording_file_abort(&file);
     CHECK(!file.opened && access(temporary, F_OK) != 0);
@@ -69,10 +75,15 @@ int main(void)
     CHECK(recording_file_finish(&file));
     CHECK(file.pcm_bytes_written == 160000 && file.buffer == NULL);
     CHECK(recording_file_verify_generator(path, 16000, 80000, 1));
-    CHECK(remove(path) == 0 && rmdir(directory) == 0);
-    /* Real stdio write failure, not a mock of the writer implementation. */
+    /* A failed publication must retain the existing destination and remove .part. */
+    CHECK(remove(path) == 0 && mkdir(path, 0700) == 0);
+    CHECK(recording_file_open(&file, path, 16000, 4));
+    CHECK(recording_file_write(&file, samples, 4));
+    CHECK(!recording_file_finish(&file));
+    CHECK(access(temporary, F_OK) != 0 && rmdir(path) == 0 && rmdir(directory) == 0);
+    /* Real write failure, not a mock of the writer implementation. */
     file = (recording_file_t){.fd = open("/dev/full", O_WRONLY), .opened = true,
-        .target_samples = 4, .sample_rate_hz = 16000, .buffer = malloc(8192)};
+        .target_samples = 4, .buffer = malloc(8192)};
     CHECK(file.fd >= 0);
     CHECK(file.buffer != NULL && recording_file_write(&file, samples, 4));
     CHECK(!recording_file_finish(&file));

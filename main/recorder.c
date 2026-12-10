@@ -19,6 +19,7 @@
 #include "esp_heap_caps.h"
 #include "identification_result.h"
 #include "display.h"
+#include "esp_timer.h"
 
 _Static_assert(AUDIO_QUEUE_LENGTH > 0, "Audio queue must hold at least one block");
 _Static_assert(ATOMIC_BOOL_LOCK_FREE == 2,
@@ -117,6 +118,7 @@ static void recorder_task(void *arg)
         }
         ESP_LOGI(TAG, "Session: IDLE -> RECORDING");
         display_show(DISPLAY_PREPARING, "");
+        const int64_t preparing_started = esp_timer_get_time();
         if (recording_storage_prepare(44 + (size_t)config->target_samples * 2) != ESP_OK ||
             !recording_file_open(&file, RECORDING_PATH, config->sample_rate_hz,
                                   config->target_samples)) {
@@ -125,6 +127,8 @@ static void recorder_task(void *arg)
             session.state = RECORDER_FINALIZING;
             goto finalize;
         }
+        ESP_LOGI(TAG, "Storage prepare/open: %" PRId64 " us",
+                 esp_timer_get_time() - preparing_started);
 #if CONFIG_TTGO_RECORDER_SELF_TEST
         if (diagnostic == DIAGNOSTIC_BUSY) {
             vTaskDelay(pdMS_TO_TICKS(DIAGNOSTIC_PAUSE_MS));

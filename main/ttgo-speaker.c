@@ -22,6 +22,7 @@ void app_main(void)
 
     esp_err_t err = recording_storage_init();
     if (err != ESP_OK) {
+        display_show(DISPLAY_ERROR, "STORAGE UNAVAILABLE");
         return;
     }
     err = recorder_init();

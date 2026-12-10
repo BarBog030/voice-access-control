@@ -49,7 +49,7 @@ bool recording_file_open(recording_file_t *file, const char *path,
         !wav_header_build(header, sizeof(header), sample_rate_hz, target_samples)) {
         return false;
     }
-    *file = (recording_file_t){.sample_rate_hz = sample_rate_hz, .target_samples = target_samples};
+    *file = (recording_file_t){.target_samples = target_samples};
     strcpy(file->final_path, path);
     snprintf(file->temporary_path, sizeof(file->temporary_path), "%s.part", path);
     file->fd = open(file->temporary_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -62,7 +62,9 @@ bool recording_file_open(recording_file_t *file, const char *path,
         recording_file_abort(file);
         return false;
     }
-    memset(header, 0, sizeof(header));
+    /* Fixed-length recording: write the final header before appending PCM.
+     * Rewriting offset zero after capture makes LittleFS copy the file tail.
+     * An incomplete .part is never published, regardless of its header. */
     if (!write_all(file->fd, header, sizeof(header), NULL)) {
         recording_file_abort(file);
         return false;
@@ -104,7 +106,7 @@ bool recording_file_write(recording_file_t *file, const int16_t *samples, uint32
         return false;
     }
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    /* Batch four 2 KiB audio blocks, reducing SPIFFS index-page rewrites. */
+    /* Batch four 2 KiB audio blocks into one filesystem write. */
     if (!buffer_pcm(file, samples, (size_t)count * sizeof(*samples))) {
         return false;
     }
@@ -131,15 +133,11 @@ bool recording_file_write(recording_file_t *file, const int16_t *samples, uint32
 
 bool recording_file_finish(recording_file_t *file)
 {
-    uint8_t header[WAV_HEADER_SIZE];
     if (file == NULL || !file->opened) {
         return false;
     }
     bool ok = !file->write_failed && file->samples_accepted == file->target_samples &&
-              flush_pcm(file) && file->samples_written == file->target_samples &&
-              wav_header_build(header, sizeof(header), file->sample_rate_hz, file->samples_written) &&
-              lseek(file->fd, 0, SEEK_SET) == 0 &&
-              write_all(file->fd, header, sizeof(header), NULL);
+              flush_pcm(file) && file->samples_written == file->target_samples;
     if (close(file->fd) != 0) {
         ok = false;
     }
@@ -147,15 +145,9 @@ bool recording_file_finish(recording_file_t *file)
     free(file->buffer);
     file->buffer = NULL;
     if (ok) {
-        /* SPIFFS does not replace an existing destination in rename(). */
-        FILE *previous = fopen(file->final_path, "rb");
-        if (previous != NULL) {
-            fclose(previous);
-            ok = remove(file->final_path) == 0;
-        }
-        if (ok) {
-            ok = rename(file->temporary_path, file->final_path) == 0;
-        }
+        /* LittleFS and the host POSIX filesystem replace the destination in
+         * rename(): retain the previous WAV until the replacement is ready. */
+        ok = rename(file->temporary_path, file->final_path) == 0;
     }
     if (!ok) {
         recording_file_abort(file);

@@ -71,7 +71,7 @@ menu "TTGO recorder"
             Leave disabled when L/R is connected to GND (left slot).
 
     config TTGO_FORMAT_STORAGE_ON_MOUNT_FAILURE
-        bool "Format audio SPIFFS if mounting fails (erases recordings)"
+        bool "Format audio filesystem if mounting fails (erases recordings)"
         default n
         help
             Enable explicitly for first use of an unformatted audio partition.
