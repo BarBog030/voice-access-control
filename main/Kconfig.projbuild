@@ -1,0 +1,11 @@
+menu "TTGO recorder"
+
+    config TTGO_RECORDER_SELF_TEST
+        bool "Run generator pipeline self-test at boot"
+        default n
+        help
+            Test busy admission, DATA queue timeout, invalid data and recovery
+            before enabling the button. Uses the existing two tasks and a
+            diagnostic result queue. No microphone or display is needed.
+
+endmenu
