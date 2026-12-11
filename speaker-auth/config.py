@@ -6,6 +6,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./speaker.db")
 
 # Model
 BASE_DIR = os.path.dirname(__file__) 
+MODEL_ARCHITECTURE = os.getenv("MODEL_ARCHITECTURE", "lstm")
 MODEL_PATH = os.getenv("MODEL_PATH", os.path.join(BASE_DIR, "pretrained-models", "logmel-80000-lstm-stat-pool.pt"))
 THRESHOLD_COSINE_AUTH = float(os.getenv("AUTH_THRESHOLD", "0.54"))
 ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "")
@@ -19,6 +20,7 @@ SAMPLE_RATE = 16000
 USE_LOGMEL = True
 N_LOGMEL = 40
 N_MFCC = 40
+INPUT_FEATURES = N_LOGMEL if USE_LOGMEL else N_MFCC
 MIN_AUDIO_DURATION_SECONDS = 3.0
 
 # LSTM Neural network settings

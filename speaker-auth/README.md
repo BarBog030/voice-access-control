@@ -84,7 +84,34 @@ Copy [.env.example](.env.example) to `.env`, edit it, and load it with the comma
 | `DATABASE_URL` | `sqlite:///./speaker.db` — local storage |
 | `ADMIN_API_KEY` | Empty disables administration |
 | `AUTH_THRESHOLD` | `0.54` — acceptance threshold |
-| `MODEL_PATH` | Bundled checkpoint; override only to use compatible weights |
+| `MODEL_ARCHITECTURE` | `lstm` (default) or `ecapa_tdnn` |
+| `MODEL_PATH` | Checkpoint matching the selected architecture; defaults to the bundled LSTM |
+
+### Use a locally supplied ECAPA checkpoint
+
+The API also supports the encoder from [speaker-id/ecapa_tdnn.py](../speaker-id/ecapa_tdnn.py),
+adapted in [model_ecapa_tdnn.py](app/ml/model_ecapa_tdnn.py). It uses the same
+40-band log-mel preprocessing and 300-frame serving windows as the LSTM API.
+Choose both the architecture and its matching weights in your existing `.env`:
+
+```bash
+MODEL_ARCHITECTURE=ecapa_tdnn
+MODEL_PATH=/absolute/path/to/speaker-auth/pretrained-models/logmel-30000-ecapa-tdnn.pt
+DATABASE_URL=sqlite:///./speaker-ecapa.db
+API_URL=http://127.0.0.1:8000
+```
+
+Keep your existing `ADMIN_API_KEY`. Load `.env` in each terminal, create the
+tables with `python -m app.create_db`, then start the API and both Streamlit
+processes using the commands above. For ESP32 access, start Uvicorn with
+`--host 0.0.0.0`; the two browser interfaces can stay on `127.0.0.1`.
+
+Enroll users again in the separate database. A voiceprint produced by LSTM
+cannot be compared meaningfully with an ECAPA query, even though both have
+256 components. Retain the original database for the original checkpoint.
+The default threshold 0.54 is an initial application setting, not a threshold
+calibrated for every checkpoint. Changing weights requires restarting the API;
+registration and identification then share that same loaded model.
 
 ## API
 

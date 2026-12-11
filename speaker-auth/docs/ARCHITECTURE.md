@@ -14,7 +14,7 @@ flowchart TB
     Duration -->|"No"| Error["Reject short audio"]
     Duration -->|"Yes"| Mel["40 log-mel bands<br/>FFT 400 · hop 160 · normalize per feature"]
     Mel --> Windows["Overlapping windows<br/>N × 300 × 40 · step: 120 frames"]
-    Windows --> Model["Bi-LSTM + attention + statistical pooling<br/>N × 256 embeddings"]
+    Windows --> Model["Selected encoder: Bi-LSTM or ECAPA-inspired TDNN<br/>N × 256 embeddings"]
     Model --> Average["Average over windows<br/>One 256-D recording embedding"]
     classDef process fill:#ecfdf5,stroke:#059669,color:#064e3b
     classDef decision fill:#fffbeb,stroke:#d97706,color:#78350f
@@ -23,6 +23,22 @@ flowchart TB
 ```
 
 ## Enrollment
+
+The API loads one encoder at startup, selected by `MODEL_ARCHITECTURE` and
+`MODEL_PATH`. Both enrollment and identification use that same model instance,
+feature extraction, 300-frame windows and averaging policy. `lstm` preserves
+the original default. `ecapa_tdnn` uses the architecture from the training
+project with the same layer names, allowing strict loading of its checkpoint.
+The locally supplied log-mel ECAPA checkpoint has 40 input features and
+256 output features; no additional inference dependency is required.
+
+Use a separate database for each architecture/checkpoint and enroll users
+again after changing weights. The schema stores vectors without model
+provenance, so selecting a checkpoint does not convert or validate old
+voiceprints. Both supported encoders output 256-D vectors, but those vectors
+belong to different learned spaces. Threshold calibration is also separate
+from selecting a new checkpoint. The API's serving windows remain 300 frames,
+independent of the training project's evaluation settings.
 
 Average three recording embeddings and save the user/voiceprint in one transaction.
 
