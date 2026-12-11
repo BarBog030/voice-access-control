@@ -34,6 +34,27 @@ menu "TTGO recorder"
         range 1 20
         default 1
 
+    config TTGO_BOOT_IDLE_CHECK_MS
+        int "Diagnostic: measure heap after idle (ms, 0 disables)"
+        depends on TTGO_RECORD_ON_BOOT
+        range 0 300000
+        default 0
+        help
+            After automatic recordings, compare free heap before and after
+            idle. Use e.g. 130000 ms to allow TCP TIME_WAIT to expire.
+            The startup task waits before enabling the button; ordinary
+            firmware does not perform this check or create another task.
+
+    config TTGO_BOOT_WIFI_CYCLE
+        bool "Diagnostic: stop Wi-Fi for the second boot recording"
+        depends on TTGO_RECORD_ON_BOOT && TTGO_BOOT_RECORDING_COUNT >= 3
+        default n
+        help
+            Test upload without Wi-Fi and recovery: stop the ESP32 station
+            before recording two, then restart it before recording three.
+            Requires configured Wi-Fi and an HTTP receiver. The router and
+            other devices remain connected. Expected: one upload error.
+
     choice TTGO_AUDIO_SOURCE
         prompt "Audio source"
         default TTGO_AUDIO_GENERATOR
@@ -82,8 +103,10 @@ menu "TTGO recorder"
         depends on TTGO_AUDIO_GENERATOR
         default n
         help
-            Test busy admission, DATA queue timeout, invalid data and recovery
-            before enabling the button. Uses the existing two tasks and a
-            diagnostic result queue. No microphone or display is needed.
+            Test busy admission, DATA queue timeout, invalid data, insufficient
+            LittleFS space and recovery before enabling the button. Creates
+            and removes a diagnostic filler file on the audio partition.
+            Uses the existing two tasks and a diagnostic result queue.
+            No microphone or display is needed.
 
 endmenu

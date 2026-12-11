@@ -1,6 +1,7 @@
 #include "identification_result.h"
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 int main(void)
@@ -9,9 +10,36 @@ int main(void)
     const char *accepted = "{\"authenticated\":true,\"matched_user\":\"Bartłomiej\",\"similarities\":[]}";
     CHECK(identification_result_parse(accepted, strlen(accepted), &result));
     CHECK(result.authenticated && strcmp(result.matched_user, "Bartłomiej") == 0);
+    CHECK(!result.has_score);
+    const char *scored_acceptance = "{\"authenticated\":true,\"matched_user\":\"barbog\","
+        "\"similarities\":[{\"similarity\":0.555},{\"similarity\":0.557},{\"similarity\":0.21}]}";
+    CHECK(identification_result_parse(scored_acceptance, strlen(scored_acceptance), &result));
+    CHECK(result.authenticated && result.has_score && fabs(result.score - 0.557) < 1e-12);
+    CHECK(strcmp(result.matched_user, "barbog") == 0);
+    const char *scored_rejection = "{\"authenticated\":false,\"matched_user\":null,"
+        "\"similarities\":[{\"similarity\":0.53},{\"similarity\":0.539},{\"similarity\":0.45}]}";
+    CHECK(identification_result_parse(scored_rejection, strlen(scored_rejection), &result));
+    CHECK(!result.authenticated && result.has_score && fabs(result.score - 0.539) < 1e-12);
+    const char *negative = "{\"authenticated\":false,\"matched_user\":null,"
+        "\"similarities\":[{\"similarity\":-0.9},{\"similarity\":-0.25}]}";
+    CHECK(identification_result_parse(negative, strlen(negative), &result));
+    CHECK(result.has_score && result.score == -0.25);
+    /* No local threshold: an accepted response remains accepted even with a
+     * low score, e.g. if server policy changes. */
+    const char *server_decision = "{\"authenticated\":true,\"matched_user\":\"barbog\","
+        "\"similarities\":[{\"similarity\":0}]}";
+    CHECK(identification_result_parse(server_decision, strlen(server_decision), &result));
+    CHECK(result.authenticated && result.has_score && result.score == 0);
+    const char *roundoff = "{\"authenticated\":true,\"matched_user\":\"barbog\","
+        "\"similarities\":[{\"similarity\":1.0000001}]}";
+    CHECK(identification_result_parse(roundoff, strlen(roundoff), &result));
+    CHECK(result.authenticated && result.has_score);
+    CHECK(identification_result_parse(accepted, strlen(accepted), &result));
+    CHECK(!result.has_score && result.score == 0);
     const char *rejected = "{\"authenticated\":false,\"matched_user\":null} \r\n";
     CHECK(identification_result_parse(rejected, strlen(rejected), &result));
     CHECK(!result.authenticated && result.matched_user[0] == 0);
+    CHECK(!result.has_score && result.score == 0);
     const char *invalid[] = {
         "{}", "[]", "null", "{", "{\"authenticated\":1,\"matched_user\":null}",
         "{\"authenticated\":true,\"matched_user\":null}",
@@ -22,11 +50,24 @@ int main(void)
         "{\"authenticated\":false,\"matched_user\":null} trailing",
         "{\"authenticated\":true,\"matched_user\":\"Bart\\n\"}",
         "{\"authenticated\":true,\"matched_user\":\"Bart\\u0000suffix\"}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":null}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":{}}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":[],\"similarities\":[]}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":[5]}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":[{}]}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":[{\"similarity\":\"0.5\"}]}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":[{\"similarity\":true}]}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":[{\"similarity\":1e999}]}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":[{\"similarity\":1.1}]}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":[{\"similarity\":-1.1}]}",
+        "{\"authenticated\":false,\"matched_user\":null,\"similarities\":[{\"similarity\":0.2,\"similarity\":0.3}]}",
+        "{\"authenticated\":true,\"matched_user\":\"barbog\",\"similarities\":[{\"similarity\":0.7},{}]}",
     };
     for (size_t i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
         memset(&result, 0xff, sizeof(result));
         CHECK(!identification_result_parse(invalid[i], strlen(invalid[i]), &result));
         CHECK(!result.authenticated && result.matched_user[0] == 0);
+        CHECK(!result.has_score && result.score == 0);
     }
     char deep[100];
     memset(deep, '[', 40); memset(deep + 40, ']', 40);

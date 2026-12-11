@@ -1,6 +1,7 @@
 #include "display.h"
 
 #include <string.h>
+#include <stdio.h>
 #include "display_font.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
@@ -92,7 +93,7 @@ static void draw_text(int stripe_y, int start_y, const char *text, uint16_t colo
     }
 }
 
-void display_show(display_state_t state, const char *detail)
+static void render(display_state_t state, const char *detail, const char *footer)
 {
     if (!enabled) return;
     static const char *labels[] = {"STARTING", "READY", "PREPARING", "RECORDING",
@@ -101,18 +102,20 @@ void display_show(display_state_t state, const char *detail)
     uint16_t accent = state == DISPLAY_ACCEPTED ? 0x07e0 :
                       state == DISPLAY_ERROR ? 0xf800 : state == DISPLAY_REJECTED ? 0xffe0 : 0x07ff;
     accent = (uint16_t)((accent >> 8) | (accent << 8));
-    char preview[55]; /* Three lines of 18 glyphs; mark truncation explicitly. */
+    char preview[55]; /* Results reserve the third detail line for SCORE. */
+    const size_t limit = footer != NULL ? 36 : 54;
     size_t count = 0;
     if (detail == NULL) detail = "";
-    while (*detail && count < sizeof(preview) - 1) preview[count++] = next_character(&detail);
+    while (*detail && count < limit) preview[count++] = next_character(&detail);
     preview[count] = '\0';
-    if (*detail) memcpy(preview + sizeof(preview) - 4, "...", 3);
+    if (*detail) memcpy(preview + limit - 3, "...", 3);
     for (int y = 0; y < HEIGHT; y += STRIPE_HEIGHT) {
         for (int i = 0; i < WIDTH * STRIPE_HEIGHT; ++i) stripe[i] = 0;
         if (y == 0) for (int i = 0; i < WIDTH * 3; ++i) stripe[i] = accent;
         draw_text(y, 14, "TTGO SPEAKER", 0xffff, false);
         draw_text(y, 44, labels[state], accent, false);
         draw_text(y, 76, preview, 0xffff, true);
+        if (footer != NULL) draw_text(y, 116, footer, 0xffff, false);
         const int end = y + STRIPE_HEIGHT < HEIGHT ? y + STRIPE_HEIGHT : HEIGHT;
         esp_err_t err = esp_lcd_panel_draw_bitmap(panel, 0, y, WIDTH, end, stripe);
         if (err != ESP_OK || xSemaphoreTake(transfer_done, pdMS_TO_TICKS(1000)) != pdTRUE) {
@@ -121,6 +124,19 @@ void display_show(display_state_t state, const char *detail)
             return;
         }
     }
+}
+
+void display_show(display_state_t state, const char *detail)
+{
+    render(state, detail, NULL);
+}
+
+void display_show_result(display_state_t state, const char *detail, bool has_score, double score)
+{
+    char footer[24];
+    if (has_score) snprintf(footer, sizeof(footer), "SCORE %.4f", score);
+    else snprintf(footer, sizeof(footer), "SCORE --");
+    render(state, detail, footer);
 }
 
 esp_err_t display_init(void)

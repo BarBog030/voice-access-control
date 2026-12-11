@@ -25,6 +25,8 @@ static void network_event(void *arg, esp_event_base_t base, int32_t id, void *da
         /* SDK connect performs the scan/association asynchronously. There is no
          * application task, delay, HTTP work or display access in this callback. */
         (void)esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) {
+        xEventGroupClearBits(network_events, IP_READY);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *event = data;
         ESP_LOGI(TAG, "IP: " IPSTR, IP2STR(&event->ip_info.ip));

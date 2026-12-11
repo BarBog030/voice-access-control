@@ -33,12 +33,15 @@ static TaskHandle_t recorder_task_handle;
 static atomic_bool request_available = false;
 
 #if CONFIG_TTGO_RECORDER_SELF_TEST
+#include "storage_self_test.h"
+
 typedef enum {
     DIAGNOSTIC_NONE,
     DIAGNOSTIC_BUSY,
     DIAGNOSTIC_QUEUE_TIMEOUT,
     DIAGNOSTIC_INVALID_DATA,
     DIAGNOSTIC_NORMAL,
+    DIAGNOSTIC_STORAGE_FULL,
 } diagnostic_case_t;
 
 typedef struct {
@@ -79,12 +82,16 @@ static esp_err_t upload_recording(upload_response_t *response)
             upload_error = ESP_ERR_INVALID_RESPONSE;
             ESP_LOGE(TAG, "Invalid identification response");
             display_show(DISPLAY_ERROR, "SERVER RESPONSE");
-        } else if (result.authenticated) {
-            ESP_LOGI(TAG, "Authenticated: %s", result.matched_user);
-            display_show(DISPLAY_ACCEPTED, result.matched_user);
         } else {
-            ESP_LOGI(TAG, "Speaker rejected");
-            display_show(DISPLAY_REJECTED, "TRY AGAIN");
+            if (result.has_score) ESP_LOGI(TAG, "Best match score=%.4f", result.score);
+            else ESP_LOGI(TAG, "Best match score unavailable");
+            if (result.authenticated) {
+                ESP_LOGI(TAG, "Authenticated: %s", result.matched_user);
+                display_show_result(DISPLAY_ACCEPTED, result.matched_user, result.has_score, result.score);
+            } else {
+                ESP_LOGI(TAG, "Speaker rejected");
+                display_show_result(DISPLAY_REJECTED, "TRY AGAIN", result.has_score, result.score);
+            }
         }
     }
     return upload_error;
@@ -390,7 +397,8 @@ static esp_err_t run_self_test_case(diagnostic_case_t diagnostic,
          result.received_samples != recording_config.target_samples) ||
         (diagnostic == DIAGNOSTIC_QUEUE_TIMEOUT &&
          result.capture_error != ESP_ERR_TIMEOUT) ||
-        (diagnostic == DIAGNOSTIC_INVALID_DATA && result.received_samples != 0)) {
+        ((diagnostic == DIAGNOSTIC_INVALID_DATA || diagnostic == DIAGNOSTIC_STORAGE_FULL) &&
+         result.received_samples != 0)) {
         ESP_LOGE(TAG, "Self-test case %d failed: error=%d capture=%" PRId32
                      " samples=%" PRIu32,
                  (int)diagnostic, (int)result.error, result.capture_error,
@@ -409,6 +417,9 @@ esp_err_t recorder_run_self_tests(void)
     if (diagnostic_results == NULL) {
         return ESP_ERR_INVALID_STATE;
     }
+    /* A reset in the capacity test may have left its diagnostic file behind. */
+    const esp_err_t cleanup_error = storage_self_test_cleanup();
+    if (cleanup_error != ESP_OK) return cleanup_error;
     static const struct {
         diagnostic_case_t diagnostic;
         recorder_error_t expected_error;
@@ -418,15 +429,30 @@ esp_err_t recorder_run_self_tests(void)
         {DIAGNOSTIC_NORMAL, RECORDER_ERROR_NONE},
         {DIAGNOSTIC_INVALID_DATA, RECORDER_ERROR_INVALID_BLOCK},
         {DIAGNOSTIC_NORMAL, RECORDER_ERROR_NONE},
+        {DIAGNOSTIC_STORAGE_FULL, RECORDER_ERROR_STORAGE},
+        {DIAGNOSTIC_NORMAL, RECORDER_ERROR_NONE},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        if (cases[i].diagnostic == DIAGNOSTIC_STORAGE_FULL) {
+            const esp_err_t fill_error = storage_self_test_fill();
+            if (fill_error != ESP_OK) return fill_error;
+        }
         const esp_err_t err = run_self_test_case(cases[i].diagnostic,
                                                 cases[i].expected_error);
+        if (cases[i].diagnostic == DIAGNOSTIC_STORAGE_FULL) {
+            const esp_err_t cleanup_error = storage_self_test_cleanup();
+            if (cleanup_error != ESP_OK) return cleanup_error;
+            if (err != ESP_OK) return err;
+            if (!recording_file_verify_generator(RECORDING_PATH,
+                    recording_config.sample_rate_hz, recording_config.target_samples,
+                    recording_config.pcm_gain)) return ESP_FAIL;
+            ESP_LOGI(TAG, "STORAGE SELF-TEST PASS: capacity rejection preserved previous WAV");
+        }
         if (err != ESP_OK) {
             return err;
         }
     }
-    ESP_LOGI(TAG, "SELF-TEST: 5/5 sessions passed; enabling button next");
+    ESP_LOGI(TAG, "SELF-TEST: 7/7 sessions passed; enabling button next");
     return ESP_OK;
 #else
     return ESP_ERR_NOT_SUPPORTED;

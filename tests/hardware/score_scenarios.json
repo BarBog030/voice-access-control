@@ -1,0 +1,6 @@
+[
+  {"name": "best_score_rejected", "response": {"authenticated": false, "matched_user": null, "similarities": [{"similarity": -0.2}, {"similarity": 0.5390355347369371}, {"similarity": 0.4}]}},
+  {"name": "best_score_accepted_fixture", "response": {"authenticated": true, "matched_user": "TEST LCD ONLY", "similarities": [{"similarity": 0.5549982708036045}, {"similarity": 0.5570252575549979}]}},
+  {"name": "no_score", "response": {"authenticated": false, "matched_user": null, "similarities": []}},
+  {"name": "negative_score", "response": {"authenticated": false, "matched_user": null, "similarities": [{"similarity": -0.8}, {"similarity": -0.25}]}}
+]

@@ -7,6 +7,17 @@
 #include "wifi_connection.h"
 #include "display.h"
 
+#if CONFIG_TTGO_BOOT_WIFI_CYCLE
+#include "esp_wifi.h"
+#endif
+
+#if CONFIG_TTGO_BOOT_IDLE_CHECK_MS > 0
+#include <inttypes.h>
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
+
 static const char *TAG = "recorder";
 
 void app_main(void)
@@ -40,11 +51,35 @@ void app_main(void)
 #endif
 #if CONFIG_TTGO_RECORD_ON_BOOT
     for (unsigned i = 0; i < CONFIG_TTGO_BOOT_RECORDING_COUNT; ++i) {
+#if CONFIG_TTGO_BOOT_WIFI_CYCLE
+        if (i == 1) {
+            ESP_LOGI(TAG, "BOOT WIFI CHECK: stopping station for session 2");
+            ESP_ERROR_CHECK(esp_wifi_stop());
+        }
+#endif
         ESP_ERROR_CHECK(recorder_request());
         ESP_ERROR_CHECK(recorder_wait_idle(90000));
+#if CONFIG_TTGO_BOOT_WIFI_CYCLE
+        if (i == 1) {
+            ESP_LOGI(TAG, "BOOT WIFI CHECK: restarting station before session 3");
+            ESP_ERROR_CHECK(esp_wifi_start());
+        }
+#endif
     }
     ESP_LOGI(TAG, "BOOT RECORDINGS: %u/%u returned to idle",
              CONFIG_TTGO_BOOT_RECORDING_COUNT, CONFIG_TTGO_BOOT_RECORDING_COUNT);
+#if CONFIG_TTGO_BOOT_IDLE_CHECK_MS > 0
+    /* Compare in the same startup-task lifetime, before enabling the button.
+     * Returning from app_main would itself release the startup task's stack. */
+    const size_t heap_before_idle = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    ESP_LOGI(TAG, "BOOT IDLE CHECK: waiting %u ms; heap=%zu",
+             CONFIG_TTGO_BOOT_IDLE_CHECK_MS, heap_before_idle);
+    vTaskDelay(pdMS_TO_TICKS(CONFIG_TTGO_BOOT_IDLE_CHECK_MS));
+    const size_t heap_after_idle = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    ESP_LOGI(TAG, "BOOT IDLE CHECK: before=%zu after=%zu released=%" PRId64 " B",
+             heap_before_idle, heap_after_idle,
+             (int64_t)heap_after_idle - (int64_t)heap_before_idle);
+#endif
 #endif
     err = record_button_init();
     if (err != ESP_OK) {

@@ -1,0 +1,12 @@
+[
+  {"name": "fragmented_rejection", "fragment_bytes": 7, "fragment_delay": 0.02},
+  {"name": "http_503", "status": 503, "response": {"detail": "injected service failure"}},
+  {"name": "recovery_after_503"},
+  {"name": "lcd_acceptance_fixture", "response": {"authenticated": true, "matched_user": "TEST LCD ONLY", "similarities": []}},
+  {"name": "malformed_json", "response": "{broken"},
+  {"name": "oversized_response", "padding_bytes": 5000},
+  {"name": "truncated_response", "truncate_bytes": 5},
+  {"name": "header_timeout", "delay": 12},
+  {"name": "disconnect_during_upload", "close_after_bytes": 1024},
+  {"name": "final_recovery"}
+]
