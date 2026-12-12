@@ -18,7 +18,7 @@ This folder preserves the completed research. Results below come from the origin
 | 40 MFCC coefficients | 2.44% | 2.96% |
 | 40 MFCC + delta + delta-delta | 2.20% | 3.02% |
 
-Log-mel features performed best for both model families. The thesis reports approximate model sizes of **3.5 MB for Bi-LSTM** and **28 MB for the convolutional model**; the compact Bi-LSTM was selected for the serving application. This is a storage comparison, not a latency or on-device inference benchmark.
+Log-mel features performed best for both model families. The thesis reports approximate model sizes of **3.5 MB for Bi-LSTM** and **28 MB for the convolutional model**; the compact Bi-LSTM remains the bundled serving default. The API also supports a [locally supplied ECAPA checkpoint](../speaker-auth/README.md#use-a-locally-supplied-ecapa-checkpoint). This is a storage comparison, not a latency or on-device inference benchmark.
 
 <table>
   <tr><th>Convolutional model · 40 log-mel</th><th>Bi-LSTM · 40 log-mel</th></tr>
@@ -28,7 +28,7 @@ Log-mel features performed best for both model families. The thesis reports appr
   </tr>
 </table>
 
-*Original DET plots from thesis Table 3, p. 43. EER is the pairwise operating point where false acceptance and false rejection are equal; it is not identification accuracy. The application's 0.54 acceptance threshold is a separate operating point. [Additional DET curves](docs/ARCHITECTURE.md#additional-det-curves).*
+*Original DET plots from thesis Table 3, p. 43. EER is the pairwise operating point where false acceptance and false rejection are equal; it is not identification accuracy. The application's default 0.54 acceptance threshold is a separate, configurable operating point. [Additional DET curves](docs/ARCHITECTURE.md#additional-det-curves).*
 
 ## Research pipeline
 

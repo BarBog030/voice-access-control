@@ -157,15 +157,19 @@ silently dropping PCM. A capacity check cannot guarantee later writes.
 
 Upload: `POST /authenticate`, multipart field `file`, filename `recording.wav`,
 `audio/wav`, streamed in 1024 B chunks. Responses are limited to 4096 B and
-parsed with cJSON:
+parsed with cJSON. The [backend contract](../../speaker-auth/docs/ARCHITECTURE.md#esp32-integration)
+includes user IDs and names alongside each score:
 
 ```json
-{"authenticated":true,"matched_user":"demo","similarities":[{"similarity":0.73}]}
+{"authenticated":true,"matched_user":"demo","similarities":[{"user_id":1,"username":"demo","similarity":0.73}]}
 ```
 
 The server's boolean controls the result. SCORE is the highest optional
 similarity, rounded to four places; absent/empty scores display `SCORE --`.
-The device applies no threshold. Invalid responses show an error.
+The device applies no threshold. HTTP error replies and invalid responses
+show an error; HTTP 200 with `authenticated:false` shows NOT RECOGNIZED.
+Matched names must fit in 128 UTF-8 bytes. The backend returns all users'
+scores, so large enrollments can exceed the response buffer.
 
 The recorder waits up to 15 s for IP. HTTP has a 30 s application budget checked
 between SDK calls and I/O timeouts up to 10 s, not a hard end-to-end deadline.

@@ -42,8 +42,9 @@ cp sdkconfig.local.defaults.example sdkconfig.local.defaults
 
 Edit the local file: set the 2.4 GHz Wi-Fi credentials and a reachable API URL,
 such as `http://YOUR_SERVER_IP:8000/authenticate`. The file is ignored by Git.
-The server must listen on its LAN interface. An empty API URL enables local
-recording only.
+First [start the backend and enroll a user](../speaker-auth/README.md#local-setup),
+then [enable LAN access](../speaker-auth/README.md#connect-the-esp32).
+An empty API URL enables local recording only.
 
 On an unformatted board, first run the [storage self-test](docs/HARDWARE_TESTS.md#first-boot-and-self-test).
 Then build and flash the microphone profile:
@@ -57,8 +58,9 @@ ESPPORT=/dev/ttyACM0 cmake --build build-device --target flash
 ```
 
 Press and release GPIO35 when the screen shows READY. Requests made during a
-session are discarded. The result remains visible for two seconds; SCORE is
-the best similarity returned by the API, not a percentage of confidence.
+session are discarded. Speak during the capture; the API requires at least
+three seconds of speech after VAD. The result remains visible for two seconds;
+SCORE is the best similarity returned by the API, not a percentage of confidence.
 
 For an existing build, change options with
 `cmake --build build-device --target menuconfig`. Defaults initialise new

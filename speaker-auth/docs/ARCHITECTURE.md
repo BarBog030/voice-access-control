@@ -1,6 +1,6 @@
 # Application architecture
 
-[Application overview and setup](../README.md)
+[Application overview and setup](../README.md) · [Firmware architecture](../../ttgo-speaker/docs/ARCHITECTURE.md) · [System overview](../../README.md)
 
 ## Audio pipeline
 
@@ -62,7 +62,8 @@ sequenceDiagram
 
 ## Identification and rejection
 
-Compare the query against enrolled voiceprints; the default acceptance threshold is 0.54.
+Compare the query against enrolled voiceprints. `AUTH_THRESHOLD` controls
+acceptance; the default is 0.54.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 28, "padding": 10, "wrappingWidth": 340, "subGraphTitleMargin": {"top": 8, "bottom": 12}}}}%%
@@ -70,7 +71,7 @@ flowchart TB
     Query["Query recording"] --> Encoder["Shared audio pipeline"]
     Encoder --> Score["Cosine similarity<br/>against each enrolled voiceprint"]
     DB[("User IDs + voiceprints")] --> Score
-    Score --> Best{"Best score ≥ 0.54?"}
+    Score --> Best{"Best score ≥ configured threshold?"}
     Best -->|"Yes"| Match["Return matched username"]
     Best -->|"No or empty database"| Reject["Return no match"]
     Match --> Response["JSON result + similarity scores"]
@@ -112,3 +113,25 @@ erDiagram
 | DELETE | `/admin/users/{user_id}` | `X-Admin-Key` header |
 
 Audio uploads are limited to 10 MiB per recording. PCM input is 16 kHz, mono, signed 16-bit. Administrator routes require `X-Admin-Key`.
+
+## ESP32 integration
+
+The device sends a five-second, 16 kHz mono PCM16 WAV to `/authenticate` using
+multipart field `file`. A successful request returns HTTP 200, including when
+no enrolled user is accepted:
+
+```json
+{"authenticated":false,"matched_user":null,"similarities":[{"user_id":1,"username":"demo","similarity":0.53}]}
+```
+
+For acceptance, `authenticated` is `true` and `matched_user` contains the
+username. The firmware uses that boolean for its decision and the maximum
+similarity for SCORE, without applying a local threshold. Audio-processing
+failures, including insufficient speech, return HTTP 400 and appear as an
+error on the device, rather than NOT RECOGNIZED.
+
+The API returns scores for every enrolled user; the device accepts at most
+4096 response bytes and a matched name of at most 128 UTF-8 bytes. These
+are firmware limits, not API limits: large user lists or long multibyte names
+can exceed them. See the [firmware protocol and display](../../ttgo-speaker/docs/ARCHITECTURE.md#api-and-lcd)
+and [LAN setup](../README.md#connect-the-esp32).

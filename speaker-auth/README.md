@@ -26,7 +26,7 @@ A master's thesis application that identifies speakers from microphone recording
 flowchart LR
     Audio["Audio · 16 kHz mono"] --> VAD["Silero VAD<br/>At least 3 s of speech"]
     VAD --> Features["40 log-mel bands"]
-    Features --> Model["Bi-LSTM<br/>256-D embedding"]
+    Features --> Model["Selected encoder<br/>Bi-LSTM / ECAPA-inspired TDNN<br/>256-D embedding"]
     Model --> Match["Cosine similarity<br/>Match or reject"]
     DB[("Enrolled voiceprints")] --> Match
 ```
@@ -37,9 +37,10 @@ Enrollment averages three recording embeddings. Identification accepts the best 
 
 Requires **Python 3.12** and internet access for installation and the first VAD download. A CPU is sufficient. [Python installation and setup notes](docs/SETUP.md).
 
-From this directory, first-time setup and API startup:
+From the monorepo root, enter the API directory for first-time setup and startup:
 
 ```bash
+cd speaker-auth
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install torch==2.7.0 torchaudio==2.7.0 \
@@ -74,6 +75,26 @@ python -m streamlit run frontend/admin_panel.py --server.address 127.0.0.1 --ser
 
 Open **http://localhost:8502** and enter the key to list or delete users. On subsequent starts, reuse the existing environment/database and load configuration before launching the required processes.
 
+### Connect the ESP32
+
+After browser enrollment, stop the loopback-only API process and restart it
+from this directory with the same environment, checkpoint and database:
+
+```bash
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Keep the virtual environment active and `.env` loaded in that terminal. Use
+`http://YOUR_SERVER_LAN_IP:8000/authenticate` in the
+[firmware configuration](../ttgo-speaker/README.md#build-and-run), with the
+ESP32 on a network that can reach the server. `0.0.0.0` is a listening address;
+`localhost` on the device refers to the ESP32 itself. The browser panels can
+keep their loopback addresses and `API_URL=http://localhost:8000`.
+
+The device identifies existing users; enrollment is done through the browser
+or `/register`. Record speech during the five-second capture: the API requires
+at least three seconds of speech after VAD. [Device response contract](docs/ARCHITECTURE.md#esp32-integration).
+
 ## Configuration
 
 Copy [.env.example](.env.example) to `.env`, edit it, and load it with the commands above. **Neither file is loaded automatically.** Restart affected processes after changing settings.
@@ -103,8 +124,8 @@ API_URL=http://127.0.0.1:8000
 
 Keep your existing `ADMIN_API_KEY`. Load `.env` in each terminal, create the
 tables with `python -m app.create_db`, then start the API and both Streamlit
-processes using the commands above. For ESP32 access, start Uvicorn with
-`--host 0.0.0.0`; the two browser interfaces can stay on `127.0.0.1`.
+processes using the commands above. For device access, follow
+[Connect the ESP32](#connect-the-esp32).
 
 Enroll users again in the separate database. A voiceprint produced by LSTM
 cannot be compared meaningfully with an ECAPA query, even though both have
