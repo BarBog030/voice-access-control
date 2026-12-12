@@ -1,0 +1,112 @@
+menu "TTGO recorder"
+
+    config TTGO_LCD_ENABLED
+        bool "Use classic TTGO T-Display ST7789 LCD"
+        default y
+
+    config TTGO_RESULT_HOLD_MS
+        int "Result display time (ms)"
+        range 0 10000
+        default 2000
+
+    config TTGO_WIFI_SSID
+        string "Wi-Fi SSID (empty disables networking)"
+        default ""
+
+    config TTGO_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+
+    config TTGO_API_URL
+        string "Full authentication URL (empty disables upload)"
+        default ""
+
+    config TTGO_RECORD_ON_BOOT
+        bool "Diagnostic: request one recording after boot"
+        default n
+        help
+            Reuses recorder_task; useful for unattended UART hardware checks.
+            Normal operation starts recordings only from the button.
+
+    config TTGO_BOOT_RECORDING_COUNT
+        int "Diagnostic: number of boot recordings"
+        depends on TTGO_RECORD_ON_BOOT
+        range 1 20
+        default 1
+
+    config TTGO_BOOT_IDLE_CHECK_MS
+        int "Diagnostic: measure heap after idle (ms, 0 disables)"
+        depends on TTGO_RECORD_ON_BOOT
+        range 0 300000
+        default 0
+        help
+            After automatic recordings, compare free heap before and after
+            idle. Use e.g. 130000 ms to allow TCP TIME_WAIT to expire.
+            The startup task waits before enabling the button; ordinary
+            firmware does not perform this check or create another task.
+
+    config TTGO_BOOT_WIFI_CYCLE
+        bool "Diagnostic: stop Wi-Fi for the second boot recording"
+        depends on TTGO_RECORD_ON_BOOT && TTGO_BOOT_RECORDING_COUNT >= 3
+        default n
+        help
+            Test upload without Wi-Fi and recovery: stop the ESP32 station
+            before recording two, then restart it before recording three.
+            Requires configured Wi-Fi and an HTTP receiver. The router and
+            other devices remain connected. Expected: one upload error.
+
+    choice TTGO_AUDIO_SOURCE
+        prompt "Audio source"
+        default TTGO_AUDIO_GENERATOR
+
+        config TTGO_AUDIO_GENERATOR
+            bool "Diagnostic generator (16 kHz paced)"
+        config TTGO_AUDIO_MICROPHONE
+            bool "INMP441 microphone"
+    endchoice
+
+    config TTGO_PCM_GAIN
+        int "PCM gain (integer multiplier)"
+        range 1 255
+        default 1
+
+    config TTGO_MIC_BCLK_GPIO
+        int "INMP441 SCK GPIO"
+        range 0 33
+        default 32
+
+    config TTGO_MIC_WS_GPIO
+        int "INMP441 WS GPIO"
+        range 0 33
+        default 25
+
+    config TTGO_MIC_DATA_GPIO
+        int "INMP441 SD GPIO"
+        range 0 39
+        default 33
+
+    config TTGO_MIC_RIGHT_SLOT
+        bool "Read right slot (L/R connected to 3.3 V)"
+        default n
+        help
+            Leave disabled when L/R is connected to GND (left slot).
+
+    config TTGO_FORMAT_STORAGE_ON_MOUNT_FAILURE
+        bool "Format audio filesystem if mounting fails (erases recordings)"
+        default n
+        help
+            Enable explicitly for first use of an unformatted audio partition.
+            Disable afterwards to retain evidence of filesystem corruption.
+
+    config TTGO_RECORDER_SELF_TEST
+        bool "Run generator pipeline self-test at boot"
+        depends on TTGO_AUDIO_GENERATOR
+        default n
+        help
+            Test busy admission, DATA queue timeout, invalid data, insufficient
+            LittleFS space and recovery before enabling the button. Creates
+            and removes a diagnostic filler file on the audio partition.
+            Uses the existing two tasks and a diagnostic result queue.
+            No microphone or display is needed.
+
+endmenu

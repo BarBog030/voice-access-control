@@ -1,0 +1,4 @@
+# Copy to sdkconfig.local.defaults and fill locally. Never commit the filled file.
+CONFIG_TTGO_WIFI_SSID="YOUR_2_4_GHZ_SSID"
+CONFIG_TTGO_WIFI_PASSWORD="YOUR_PASSWORD"
+CONFIG_TTGO_API_URL="http://192.0.2.1:8000/authenticate"

@@ -1,0 +1,204 @@
+# Architecture
+
+[Setup](../README.md) · [Test results](HARDWARE_TESTS.md)
+
+## Data flow
+
+The ESP32 captures and transports audio; the server recognises speakers.
+
+```mermaid
+flowchart LR
+    Mic["INMP441 / generator"] --> Capture["audio_capture_task"]
+    Capture -->|DATA, END, ERROR| Queue["8-item queue"]
+    Queue --> Recorder["recorder_task"]
+    Button["GPIO35 ISR"] -->|notification| Recorder
+    Recorder -. start / cancel .-> Capture
+    Recorder --> WAV["LittleFS WAV"]
+    WAV -->|HTTP multipart| API["Speaker recognition API"]
+    API -->|decision and score| Recorder
+    Recorder --> LCD["ST7789"]
+```
+
+## Ownership and concurrency
+
+| Owner | Responsibility |
+| --- | --- |
+| [audio_capture_task](../components/audio_capture/audio_capture.c) | Read I2S or generate samples, convert to PCM16, send blocks and a terminal message. |
+| [recorder_task](../main/recorder.c) | Own the session, file and LCD; consume blocks, finish the WAV, upload and show the result. |
+| ESP-IDF tasks | Maintain Wi-Fi; publish IP readiness through an Event Group. |
+
+Both application tasks have 8 KiB stacks, priority 2 and no core affinity.
+Recording and upload are sequential, so they share the recorder task.
+Driver components live in [components](../components/); [main](../main/)
+coordinates them. Pure C modules are also compiled by the host tests.
+
+- **Requests:** a lock-free atomic gate admits one request from a task or ISR.
+  It stays closed through upload and result display; extra presses are discarded.
+  The ISR only debounces and signals work.
+- **Messages:** notifications signal requests; the queue copies audio blocks.
+  An early notification remains pending. Both waits suspend the calling task.
+- **Completion:** the source stops before sending END/ERROR in the same FIFO as
+  DATA. All 80,000 samples plus END are required. On failure, the recorder cancels
+  capture and drains to the terminal message before accepting another request.
+  DATA sends time out after 50 ms; terminal delivery waits for the draining consumer.
+
+## Task control flow
+
+These are the runtime loops after initialisation, without diagnostic-only
+branches. Neither task is pinned to a core. Expand a task for its control flow;
+the data-flow diagram above shows their notifications and shared queue.
+
+<details>
+<summary><strong>audio_capture_task — produce PCM blocks</strong></summary>
+
+```mermaid
+flowchart TD
+    Wait(["Wait for start notification"]) --> Init["Reset counters and result<br/>Set 8 s capture deadline"]
+    Init --> Source["Start I2S; discard 4096 samples<br/>or initialise generator pacing"]
+    Source --> More{"Source OK and<br/>samples below 80,000?"}
+    More -->|Yes| Guard{"Cancelled or<br/>deadline reached?"}
+    Guard -->|No| Read["Read / generate up to 1024 samples<br/>Apply gain and convert to PCM16"]
+    Read --> Ready{"Block ready?"}
+    Ready -->|Yes| Send{"DATA copied to queue?<br/>Wait up to 50 ms"}
+    Send -->|Yes| Count["Advance sample count<br/>Generator: wait for pacing tick"]
+    Count --> More
+    Guard -->|Yes| Fail["Record capture error"]
+    Ready -->|No| Fail
+    Send -->|No| Fail
+    More -->|No| Stop["Final cancellation check<br/>Stop I2S if used; include stop errors"]
+    Fail --> Stop
+    Stop --> Terminal["Queue END on success, otherwise ERROR<br/>Wait for queue space"]
+    Terminal --> Wait
+```
+
+Completion is based on the number of queued samples, not a five-second polling
+loop. Read errors, DMA overflow, cancellation and send timeouts all lead to
+ERROR. The source is stopped before either terminal message is delivered.
+
+</details>
+
+<details>
+<summary><strong>recorder_task — own the session and result</strong></summary>
+
+```mermaid
+flowchart TD
+    Wait(["Show READY<br/>Wait for admitted request"]) --> Prepare["Show PREPARING<br/>Check space; open .part; write header"]
+    Prepare --> Prepared{"File ready?"}
+    Prepared -->|Yes| Start["Show RECORDING<br/>Notify capture task"]
+    Start --> Started{"Capture request accepted?"}
+    Started -->|Yes| Receive(["Wait for queue message"])
+    Receive --> Type{"Message type?"}
+    Type -->|DATA| Write["Validate block<br/>Append PCM if valid"]
+    Write --> Written{"Validation and write OK?"}
+    Written -->|Yes| Receive
+    Written -->|No| Drain["Latch error; cancel capture<br/>Discard DATA until END / ERROR"]
+    Type -->|Other| Drain
+    Type -->|END / ERROR| Finalise["Show FINALIZING"]
+    Finalise --> Complete{"Valid END, 80,000 samples<br/>and no session error?"}
+    Complete -->|Yes| Finish["Flush, close and rename WAV"]
+    Finish --> Finished{"File finalised?<br/>Generator: readback OK?"}
+    Finished -->|Yes| Network{"API URL configured?"}
+    Network -->|Yes| Upload["Show SENDING; wait for IP<br/>Upload WAV; parse response<br/>Show result + SCORE or network / response error"]
+    Network -->|No| Saved["Show SAVED"]
+    Prepared -->|No| EarlyError["Record preparation / start error"]
+    Started -->|No| EarlyError
+    EarlyError --> Finalise
+    Drain --> Finalise
+    Complete -->|No| Abort["Abort temporary file if present<br/>Show recording error"]
+    Finished -->|No| Abort
+    Upload --> Return["Hold result, default 2 s<br/>Finish session; log diagnostics<br/>Reopen request admission"]
+    Saved --> Return
+    Abort --> Return
+    Return --> Wait
+```
+
+Preparation/start failures skip queue draining because capture never started.
+Once capture is running, consumer errors must drain through END/ERROR before
+cleanup. An upload failure keeps the completed WAV and still returns to READY.
+
+</details>
+
+## Audio and memory
+
+The microphone sends 24-bit signed samples in 32-bit I2S slots; one slot is
+selected for mono. [Conversion](../components/audio_format/pcm16.c) removes
+unused bits, applies integer gain before reducing precision, and saturates to
+PCM16. Gain defaults to 1. Capture discards 4096 startup samples and reports
+peak, RMS and clipping.
+
+| Quantity | Calculation |
+| --- | --- |
+| Recording | 16,000 samples/s × 5 s = 80,000 mono samples |
+| PCM / WAV | 160,000 B PCM + 44 B header = **160,044 B** |
+| I2S clock | 16,000 × 2 slots × 32 bits = 1.024 MHz BCLK |
+| Block / queue | 1024 samples = 64 ms; 8 messages × 2060 B = 16,480 B |
+
+Other main allocations: 16,384 B of task stacks, 8192 B file buffer, 8192 B
+I2S DMA data, 3840 B LCD stripe and 4097 B HTTP response buffer. These exclude
+allocator, kernel and driver overhead. The whole WAV is never buffered in RAM.
+
+## File lifecycle
+
+[Session states](../main/recorder_session.c) are
+`IDLE → RECORDING → FINALIZING → IDLE`, with `DRAINING` on stream errors.
+
+The recorder checks space for a WAV plus a 64 KiB reserve, then writes
+`/audio/recording.wav.part`. Fixed duration allows the final header to be
+written first. After complete PCM, flush and close, rename replaces
+`/audio/recording.wav`. Failed sessions discard the temporary file and never
+upload the previous WAV.
+
+LittleFS removed SPIFFS's multi-second preparation delays. Writing the header
+first also avoids a LittleFS copy of the file tail when patching offset zero.
+Flash latency still varies: queue overflow rejects a session rather than
+silently dropping PCM. A capacity check cannot guarantee later writes.
+
+## API and LCD
+
+Upload: `POST /authenticate`, multipart field `file`, filename `recording.wav`,
+`audio/wav`, streamed in 1024 B chunks. Responses are limited to 4096 B and
+parsed with cJSON:
+
+```json
+{"authenticated":true,"matched_user":"demo","similarities":[{"similarity":0.73}]}
+```
+
+The server's boolean controls the result. SCORE is the highest optional
+similarity, rounded to four places; absent/empty scores display `SCORE --`.
+The device applies no threshold. Invalid responses show an error.
+
+The recorder waits up to 15 s for IP. HTTP has a 30 s application budget checked
+between SDK calls and I/O timeouts up to 10 s, not a hard end-to-end deadline.
+
+After startup, only the recorder draws on the LCD. It waits for DMA completion
+before reusing the stripe. Results show two name lines and one SCORE line for
+two seconds; long names are shortened, with the full name in UART.
+
+## Explanations and examples
+
+<details>
+<summary>Why request admission uses compare-and-exchange</summary>
+
+Separate check and assignment allow two callers to accept one available slot:
+
+1. A reads the shared flag as `true`, then is preempted.
+2. B also reads `true`, sets `false` and sends a notification.
+3. A resumes and sends another notification based on its earlier check.
+
+[recorder_request](../main/recorder.c) combines check and reservation:
+
+```c
+bool expected = true;
+if (!atomic_compare_exchange_strong(&request_available, &expected, false)) {
+    return ESP_ERR_INVALID_STATE;
+}
+xTaskNotifyGive(recorder_task_handle);
+return ESP_OK;
+```
+
+The flag is shared; each call has its own `expected`. Only one caller can
+change `true` to `false`. Success returns `true` even though the flag becomes
+`false`. The recorder reopens it after the whole session finishes.
+`volatile` cannot make separate operations atomic or provide synchronisation.
+
+</details>
