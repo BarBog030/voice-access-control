@@ -2,14 +2,23 @@
 
 **C · ESP-IDF · FreeRTOS · I2S DMA · LittleFS · CMake**
 
+**Demo video:** https://drive.google.com/file/d/1_LEAeiQsgCZeRcKwrlvXjN8PsKrcd-xc/view?usp=sharing
+<!-- Replace "coming soon" with a link to the demo video before publishing. -->
+
 An embedded voice authentication client for the **TTGO T-Display and INMP441**.
 Press a button to record five seconds of speech; the ESP32 saves a WAV, uploads
 it over Wi-Fi, and displays the server's decision and similarity score.
-Speaker inference runs on the server.
+
+**Speaker authentication uses models I implemented and trained from scratch
+as part of my master's thesis research:** Bi-LSTM and ECAPA-TDNN-inspired
+speaker encoders. The audio preprocessing,
+feature extraction, augmentation, training and evaluation code is in
+[speaker-id](speaker-id/). The [speaker-auth](speaker-auth/) API runs the
+serving audio pipeline and model inference on the server.
 
 The firmware reimplements my master's thesis Arduino/PlatformIO prototype
 using native ESP-IDF drivers. This monorepo also contains the recognition API,
-browser panels, and the original model experiments.
+browser panels, and the model training pipeline.
 
 **Start with the firmware:** [Setup and source](ttgo-speaker/README.md) · [Task diagrams and architecture](ttgo-speaker/docs/ARCHITECTURE.md) · [Test results](ttgo-speaker/docs/HARDWARE_TESTS.md)
 
@@ -46,7 +55,7 @@ browser panels, and the original model experiments.
 | --- | --- | --- |
 | **[ttgo-speaker](ttgo-speaker/)** | ESP-IDF/FreeRTOS firmware; primary embedded project | [Build and run](ttgo-speaker/README.md#build-and-run) · [Architecture](ttgo-speaker/docs/ARCHITECTURE.md) |
 | [speaker-auth](speaker-auth/) | FastAPI recognition service, SQLite voiceprints, Streamlit user/admin panels | [Setup](speaker-auth/README.md#local-setup) · [API architecture](speaker-auth/docs/ARCHITECTURE.md) |
-| [speaker-id](speaker-id/) | Speaker embedding models, triplet-loss training and historical evaluation | [Research and results](speaker-id/README.md) |
+| [speaker-id](speaker-id/) | Audio preprocessing and features, speaker models, triplet-loss training and evaluation | [Research and results](speaker-id/README.md) |
 
 ## System architecture
 
