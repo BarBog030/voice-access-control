@@ -18,7 +18,7 @@ reliability or recognition-accuracy benchmarks.
 | Wi-Fi recovery | Upload succeeded, timed out with the ESP32 station stopped, then succeeded after reconnecting; all three WAVs were complete. |
 | Busy button | Extra presses during recording/upload left no pending requests; a fresh press after READY worked. |
 | Real API/LCD | Six speech requests: HTTP 200 without transport/recording errors. Acceptance/rejection shown; listening copy at 16× confirmed clear. |
-| SCORE | 4/4: accepted, rejected, absent and negative score. Readability of the new row remains a manual check. |
+| SCORE | 4/4: accepted, rejected, absent and negative score. |
 
 Key measurements:
 
@@ -56,8 +56,8 @@ with no recording errors or reported DMA loss. Acceptance fixtures are labeled
   SCORE 0.4317; HTTP 503 remained a red server error. All recordings were complete.
   A five-second silent WAV sent to the real API confirmed its HTTP 400 message.
 
-Physical color/readability approval remains a manual check. These tests do not
-measure recognition accuracy or establish a worst-case frame-time bound.
+These tests verify functional behavior; they do not measure recognition
+accuracy or establish a worst-case frame-time bound.
 
 ## First boot and self-test
 

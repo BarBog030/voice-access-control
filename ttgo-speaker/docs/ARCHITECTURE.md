@@ -21,7 +21,7 @@ flowchart LR
     UI -->|"SPI DMA stripes"| LCD["ST7789"]
 ```
 
-Every PCM block must reach the recorder. UI snapshots may replace older ones:
+A valid recording requires every PCM block. UI snapshots may replace older ones:
 the screen needs the latest progress, so a slow frame never creates a backlog
 of drawing requests. Queue sizes above exclude kernel overhead.
 
@@ -98,7 +98,8 @@ in the task diagrams below.
 
 These are the runtime loops after initialisation, without diagnostic-only
 branches. Display calls publish complete snapshots without waiting for drawing;
-short-lived screens may be coalesced. Expand a task for its control flow.
+short-lived screens may be coalesced. Screen names below refer to firmware
+states; the [gallery](UI.md) shows their displayed text. Expand a task for its control flow.
 
 <details>
 <summary><strong>audio_capture_task — produce PCM blocks</strong></summary>
@@ -134,9 +135,9 @@ ERROR. The source is stopped before either terminal message is delivered.
 
 ```mermaid
 flowchart TD
-    Wait(["Show READY<br/>Wait for admitted request"]) --> Prepare["Show PREPARING<br/>Check space; open .part; write header"]
+    Wait(["Publish READY state<br/>Wait for admitted request"]) --> Prepare["Publish PREPARING<br/>Check space; open .part; write header"]
     Prepare --> Prepared{"File ready?"}
-    Prepared -->|Yes| Start["Show RECORDING<br/>Notify capture task"]
+    Prepared -->|Yes| Start["Publish RECORDING<br/>Notify capture task"]
     Start --> Started{"Capture request accepted?"}
     Started -->|Yes| Receive(["Wait for queue message"])
     Receive --> Type{"Message type?"}
@@ -145,18 +146,18 @@ flowchart TD
     Written -->|Yes| Receive
     Written -->|No| Drain["Latch error; cancel capture<br/>Discard DATA until END / ERROR"]
     Type -->|Other| Drain
-    Type -->|END / ERROR| Finalise["Show FINALIZING"]
+    Type -->|END / ERROR| Finalise["Publish FINALIZING"]
     Finalise --> Complete{"Valid END, 80,000 samples<br/>and no session error?"}
     Complete -->|Yes| Finish["Flush, close and rename WAV"]
     Finish --> Finished{"File finalised?<br/>Generator: readback OK?"}
     Finished -->|Yes| Network{"API URL configured?"}
-    Network -->|Yes| Upload["Show SENDING; wait for IP<br/>Upload WAV; parse response<br/>Show result + SCORE or network / response error"]
-    Network -->|No| Saved["Show SAVED"]
+    Network -->|Yes| Upload["Publish UPLOADING; wait for IP<br/>Upload WAV; parse response<br/>Publish result, speech retry hint or error"]
+    Network -->|No| Saved["Publish SAVED"]
     Prepared -->|No| EarlyError["Record preparation / start error"]
     Started -->|No| EarlyError
     EarlyError --> Finalise
     Drain --> Finalise
-    Complete -->|No| Abort["Abort temporary file if present<br/>Show recording error"]
+    Complete -->|No| Abort["Abort temporary file if present<br/>Publish recording error"]
     Finished -->|No| Abort
     Upload --> Return["Hold result, default 4 s<br/>Finish session; log diagnostics<br/>Reopen request admission"]
     Saved --> Return
@@ -166,7 +167,8 @@ flowchart TD
 
 Preparation/start failures skip queue draining because capture never started.
 Once capture is running, consumer errors must drain through END/ERROR before
-cleanup. An upload failure keeps the completed WAV and still returns to READY.
+cleanup. An upload failure keeps the completed WAV and still returns to the
+READY state (the start screen).
 
 </details>
 
@@ -175,7 +177,7 @@ cleanup. An upload failure keeps the completed WAV and still returns to READY.
 
 ```mermaid
 flowchart TD
-    Snapshot["Read latest UI snapshot without waiting"] --> Change{"Screen or upload phase changed?"}
+    Snapshot["Read latest UI snapshot without waiting"] --> Change{"Screen, content or upload phase changed?"}
     Change -->|Yes| Full["Redraw full scene in small bands"]
     Change -->|No| Regions["Redraw only animated regions"]
     Full --> DMA["Render RGB565 band; submit SPI DMA<br/>Wait for completion before reusing buffer"]

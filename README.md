@@ -35,7 +35,7 @@ browser panels, and the original model experiments.
 - **Device integration:** interrupt-driven button, event-driven Wi-Fi,
   multipart HTTP upload and an animated ST7789 interface with live amplitude,
   recording/upload progress and a result card. Capture, storage and network
-  failures return the device to READY.
+  failures return the device to the start screen.
 - **Verification:** 25 host test groups plus on-device recording, upload
   integrity, HTTP faults and Wi-Fi recovery checks. See the
   [measurements and test scope](ttgo-speaker/docs/HARDWARE_TESTS.md).
