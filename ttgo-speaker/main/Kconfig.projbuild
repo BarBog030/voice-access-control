@@ -7,7 +7,7 @@ menu "TTGO recorder"
     config TTGO_RESULT_HOLD_MS
         int "Result display time (ms)"
         range 0 10000
-        default 2000
+        default 4000
 
     config TTGO_WIFI_SSID
         string "Wi-Fi SSID (empty disables networking)"

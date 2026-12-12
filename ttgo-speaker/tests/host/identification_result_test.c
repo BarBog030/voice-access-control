@@ -7,6 +7,24 @@
 int main(void)
 {
     identification_result_t result;
+    const char *short_speech = "{\"detail\":\"Audio is too short. Minimum duration is 3.0 seconds.\"}";
+    CHECK(identification_error_is_short_speech(short_speech, strlen(short_speech)));
+    CHECK(!identification_result_parse(short_speech, strlen(short_speech), &result));
+    const char *different_duration = "{\"detail\":\"Audio is too short. Minimum duration is 4.5 seconds.\"}";
+    CHECK(identification_error_is_short_speech(different_duration, strlen(different_duration)));
+    const char *not_short_speech[] = {
+        "{}", "null", "{\"detail\":\"Unable to decode audio\"}",
+        "{\"detail\":\"Audio processing failed\"}", "{\"detail\":400}",
+        "{\"detail\":\"Audio is too short. Minimum duration is 0 seconds.\"}",
+        "{\"detail\":\"Audio is too short. Minimum duration is inf seconds.\"}",
+        "{\"detail\":\"Audio is too short. Minimum duration is 3.0 seconds.\",\"detail\":\"other\"}",
+        "{\"detail\":\"Audio is too short. Minimum duration is 3.0 seconds.\\u0000suffix\"}",
+        "{\"detail\":\"Audio is too short. Minimum duration is 3.0 seconds.\"} trailing",
+    };
+    for (size_t i = 0; i < sizeof(not_short_speech) / sizeof(*not_short_speech); ++i) {
+        CHECK(!identification_error_is_short_speech(not_short_speech[i], strlen(not_short_speech[i])));
+    }
+    CHECK(!identification_error_is_short_speech(NULL, 0));
     const char *accepted = "{\"authenticated\":true,\"matched_user\":\"Bartłomiej\",\"similarities\":[]}";
     CHECK(identification_result_parse(accepted, strlen(accepted), &result));
     CHECK(result.authenticated && strcmp(result.matched_user, "Bartłomiej") == 0);

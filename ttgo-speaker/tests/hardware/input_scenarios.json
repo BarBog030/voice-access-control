@@ -1,0 +1,5 @@
+[
+  {"name":"insufficient_speech","status":400,"response":{"detail":"Audio is too short. Minimum duration is 3.0 seconds."}},
+  {"name":"valid_rejection_with_score","response":{"authenticated":false,"matched_user":null,"similarities":[{"similarity":0.4317}]}},
+  {"name":"server_unavailable","status":503,"response":{"detail":"Service unavailable"}}
+]

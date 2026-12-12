@@ -127,8 +127,11 @@ no enrolled user is accepted:
 For acceptance, `authenticated` is `true` and `matched_user` contains the
 username. The firmware uses that boolean for its decision and the maximum
 similarity for SCORE, without applying a local threshold. Audio-processing
-failures, including insufficient speech, return HTTP 400 and appear as an
-error on the device, rather than NOT RECOGNIZED.
+failures, including insufficient speech, return HTTP 400. For the known
+insufficient-speech reply, the device shows MORE SPEECH NEEDED without SCORE;
+the model has not run. Other failures show a red error screen. A valid
+comparison below the acceptance threshold instead returns HTTP 200 and
+NO SPEAKER MATCH with the best score.
 
 The API returns scores for every enrolled user; the device accepts at most
 4096 response bytes and a matched name of at most 128 UTF-8 bytes. These

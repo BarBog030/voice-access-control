@@ -16,7 +16,8 @@ flowchart LR
     Recorder --> WAV["LittleFS WAV"]
     WAV -->|HTTP multipart| API["Speaker recognition API"]
     API -->|decision and score| Recorder
-    Recorder --> LCD["ST7789"]
+    Recorder -->|"latest snapshot; 1-item overwrite queue"| UI["display_task"]
+    UI -->|"SPI DMA stripes"| LCD["ST7789"]
 ```
 
 ## Ownership and concurrency
@@ -24,10 +25,12 @@ flowchart LR
 | Owner | Responsibility |
 | --- | --- |
 | [audio_capture_task](../components/audio_capture/audio_capture.c) | Read I2S or generate samples, convert to PCM16, send blocks and a terminal message. |
-| [recorder_task](../main/recorder.c) | Own the session, file and LCD; consume blocks, finish the WAV, upload and show the result. |
+| [recorder_task](../main/recorder.c) | Own the session/file/upload; consume blocks, finish WAV and publish UI snapshots. |
+| [display_task](../components/display/display.c) | Own the LCD/DMA; render the latest screen, amplitude and progress independently of file/network waits. |
 | ESP-IDF tasks | Maintain Wi-Fi; publish IP readiness through an Event Group. |
 
-Both application tasks have 8 KiB stacks, priority 2 and no core affinity.
+Capture and recorder have 8 KiB stacks and priority 2; UI has a 6 KiB stack
+and priority 1. No task is explicitly pinned to a core.
 Recording and upload are sequential, so they share the recorder task.
 Driver components live in [components](../components/); [main](../main/)
 coordinates them. Pure C modules are also compiled by the host tests.
@@ -45,8 +48,8 @@ coordinates them. Pure C modules are also compiled by the host tests.
 ## Task control flow
 
 These are the runtime loops after initialisation, without diagnostic-only
-branches. Neither task is pinned to a core. Expand a task for its control flow;
-the data-flow diagram above shows their notifications and shared queue.
+branches. Display calls publish complete snapshots without waiting for drawing;
+short-lived screens may be coalesced. Expand a task for its control flow.
 
 <details>
 <summary><strong>audio_capture_task — produce PCM blocks</strong></summary>
@@ -106,7 +109,7 @@ flowchart TD
     Drain --> Finalise
     Complete -->|No| Abort["Abort temporary file if present<br/>Show recording error"]
     Finished -->|No| Abort
-    Upload --> Return["Hold result, default 2 s<br/>Finish session; log diagnostics<br/>Reopen request admission"]
+    Upload --> Return["Hold result, default 4 s<br/>Finish session; log diagnostics<br/>Reopen request admission"]
     Saved --> Return
     Abort --> Return
     Return --> Wait
@@ -115,6 +118,34 @@ flowchart TD
 Preparation/start failures skip queue draining because capture never started.
 Once capture is running, consumer errors must drain through END/ERROR before
 cleanup. An upload failure keeps the completed WAV and still returns to READY.
+
+</details>
+
+<details>
+<summary><strong>display_task — animate without blocking recording</strong></summary>
+
+```mermaid
+flowchart TD
+    Snapshot["Read latest UI snapshot without waiting"] --> Change{"Screen or upload phase changed?"}
+    Change -->|Yes| Full["Redraw full scene in small bands"]
+    Change -->|No| Regions["Redraw only animated regions"]
+    Full --> DMA["Render RGB565 band; submit SPI DMA<br/>Wait for completion before reusing buffer"]
+    Regions --> DMA
+    DMA --> OK{"Transfer succeeded?"}
+    OK -->|Yes| Delay["Wait until next 80 ms frame target<br/>Skip missed deadlines"]
+    Delay --> Snapshot
+    OK -->|No| Stop["Disable UI; retain DMA memory<br/>Audio/session tasks continue"]
+```
+
+The one-item queue stores complete snapshots, so `xQueueOverwrite` drops stale
+telemetry without losing PCM or accumulating UI work. Capture has no dependency
+on the display. The recorder derives 32 logarithmic amplitude bins from each
+accepted PCM block; these show the time-domain envelope, not an FFT spectrum.
+The UI smooths the envelope and targets 12.5 Hz, with lower priority than audio.
+Flash operations can still delay frames; animation timing is best effort.
+
+The pure C [scene renderer](../components/display/display_scene.c) is shared
+with host tests. Partial redraws are tested against the exact full-frame result.
 
 </details>
 
@@ -133,8 +164,9 @@ peak, RMS and clipping.
 | I2S clock | 16,000 × 2 slots × 32 bits = 1.024 MHz BCLK |
 | Block / queue | 1024 samples = 64 ms; 8 messages × 2060 B = 16,480 B |
 
-Other main allocations: 16,384 B of task stacks, 8192 B file buffer, 8192 B
-I2S DMA data, 3840 B LCD stripe and 4097 B HTTP response buffer. These exclude
+Other main allocations: 22,528 B of application task stacks, one 192 B UI
+snapshot queue item, 8192 B file buffer, 8192 B I2S DMA data, 3840 B LCD stripe and
+4097 B HTTP response body (4108 B including its struct). These exclude
 allocator, kernel and driver overhead. The whole WAV is never buffered in RAM.
 
 ## File lifecycle
@@ -166,17 +198,27 @@ includes user IDs and names alongside each score:
 
 The server's boolean controls the result. SCORE is the highest optional
 similarity, rounded to four places; absent/empty scores display `SCORE --`.
-The device applies no threshold. HTTP error replies and invalid responses
-show an error; HTTP 200 with `authenticated:false` shows NOT RECOGNIZED.
+The device applies no threshold. HTTP 200 with `authenticated:false` shows
+NO SPEAKER MATCH and SCORE. A known HTTP 400 insufficient-speech reply shows
+the amber MORE SPEECH NEEDED screen without a score: VAD rejected the recording
+before inference. Other errors show a red screen with Wi-Fi/server/HTTP or
+response details. The response is cleared before each IP wait, preventing a
+previous HTTP error from being reused when the next connection fails.
 Matched names must fit in 128 UTF-8 bytes. The backend returns all users'
 scores, so large enrollments can exceed the response buffer.
 
 The recorder waits up to 15 s for IP. HTTP has a 30 s application budget checked
 between SDK calls and I/O timeouts up to 10 s, not a hard end-to-end deadline.
 
-After startup, only the recorder draws on the LCD. It waits for DMA completion
-before reusing the stripe. Results show two name lines and one SCORE line for
-two seconds; long names are shortened, with the full name in UART.
+Only the UI task draws on the LCD. It waits for DMA completion before reusing
+the 8-row stripe; unchanged regions stay in panel memory. There is no full
+framebuffer. Ready has a decorative idle animation; recording uses real PCM
+amplitude and sample-count progress. Upload progress counts WAV payload bytes;
+after transmission a spinner indicates waiting for the server, not a local AI
+prediction. Result cards show two name lines and SCORE for four seconds by
+default; long names are shortened, with the full name in UART.
+
+See the [display gallery](UI.md) for renderer previews of each screen.
 
 ## Explanations and examples
 

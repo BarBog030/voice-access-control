@@ -15,3 +15,7 @@ typedef struct {
  * similarities leave has_score false. False means invalid response, not an
  * authentication rejection. Output is cleared on error. */
 bool identification_result_parse(const char *json, size_t length, identification_result_t *result);
+
+/** Recognize the backend's insufficient-speech error body, never a match.
+ * Caller must also check HTTP 400. Such replies contain no similarity score. */
+bool identification_error_is_short_speech(const char *json, size_t length);

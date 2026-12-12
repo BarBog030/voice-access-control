@@ -1,6 +1,7 @@
 #include "recorder.h"
 
 #include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <stdatomic.h>
 
@@ -65,17 +66,43 @@ static const audio_capture_config_t recording_config = {
     .pcm_gain = CONFIG_TTGO_PCM_GAIN,
 };
 
+static void upload_progress(uint32_t sent, uint32_t total, void *context)
+{
+    (void)context;
+    display_upload_progress(sent, total);
+}
+
 static esp_err_t upload_recording(upload_response_t *response)
 {
+    /* A Wi-Fi wait can fail before audio_upload clears a previous reply. */
+    *response = (upload_response_t){0};
     esp_err_t upload_error = wifi_connection_wait(15000);
-    if (upload_error == ESP_OK) {
-        upload_error = audio_upload(CONFIG_TTGO_API_URL, RECORDING_PATH, response);
-        ESP_LOGI(TAG, "HTTP status=%d, response=%.*s", response->status_code,
-                 (int)response->body_length, response->body);
+    if (upload_error != ESP_OK) {
+        ESP_LOGE(TAG, "Wi-Fi unavailable: %s", esp_err_to_name(upload_error));
+        display_show(DISPLAY_ERROR, "WIFI NOT CONNECTED");
+        return upload_error;
     }
+    upload_error = audio_upload(CONFIG_TTGO_API_URL, RECORDING_PATH, response,
+                                 upload_progress, NULL);
+    ESP_LOGI(TAG, "HTTP status=%d, response=%.*s", response->status_code,
+             (int)response->body_length, response->body);
     if (upload_error != ESP_OK) {
         ESP_LOGE(TAG, "Upload failed: %s", esp_err_to_name(upload_error));
-        display_show(DISPLAY_ERROR, "UPLOAD FAILED");
+        if (response->status_code == 400 &&
+            identification_error_is_short_speech(response->body, response->body_length)) {
+            ESP_LOGW(TAG, "Not enough speech after VAD; server produced no score");
+            display_show(DISPLAY_SPEECH_REQUIRED, "");
+        } else if (response->status_code >= 300) {
+            char detail[32];
+            snprintf(detail, sizeof(detail), "SERVER HTTP %d", response->status_code);
+            display_show(DISPLAY_ERROR, detail);
+        } else if (response->status_code >= 200) {
+            display_show(DISPLAY_ERROR, upload_error == ESP_ERR_INVALID_SIZE ?
+                         "REPLY TOO LARGE" : "INCOMPLETE RESPONSE");
+        } else {
+            display_show(DISPLAY_ERROR, upload_error == ESP_ERR_TIMEOUT ?
+                         "SERVER TIMEOUT" : "SERVER UNREACHABLE");
+        }
     } else {
         identification_result_t result;
         if (!identification_result_parse(response->body, response->body_length, &result)) {
@@ -141,7 +168,7 @@ static void recorder_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(DIAGNOSTIC_PAUSE_MS));
         }
 #endif
-        display_show(DISPLAY_RECORDING, "5 SECONDS");
+        display_recording_progress(NULL, 0, 0, config->target_samples);
         const esp_err_t err = audio_capture_request();
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Capture start failed: %s", esp_err_to_name(err));
@@ -182,6 +209,9 @@ static void recorder_task(void *arg)
                 if (elapsed > maximum_write_ticks) maximum_write_ticks = elapsed;
                 if (!written) {
                     action = recorder_session_fail(&session, RECORDER_ERROR_STORAGE);
+                } else {
+                    display_recording_progress(message.block.samples, message.block.sample_count,
+                                                session.received_samples, config->target_samples);
                 }
             }
             if (action == RECORDER_CANCEL_CAPTURE) {

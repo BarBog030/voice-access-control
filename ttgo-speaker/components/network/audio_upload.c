@@ -31,7 +31,8 @@ static esp_err_t send_all(esp_http_client_handle_t client, const char *data,
     return ESP_OK;
 }
 
-esp_err_t audio_upload(const char *url, const char *path, upload_response_t *response)
+esp_err_t audio_upload(const char *url, const char *path, upload_response_t *response,
+                        audio_upload_progress_cb_t progress, void *context)
 {
     if (response != NULL) *response = (upload_response_t){0};
     if (url == NULL || path == NULL || response == NULL || strncmp(url, "http://", 7) != 0) {
@@ -69,6 +70,7 @@ esp_err_t audio_upload(const char *url, const char *path, upload_response_t *res
     }
     const int64_t deadline = esp_timer_get_time() + UPLOAD_DEADLINE_US;
     esp_err_t err = esp_http_client_set_header(client, "Content-Type", content_type);
+    if (progress != NULL) progress(0, (uint32_t)info.st_size, context);
     if (err == ESP_OK) err = esp_http_client_open(client, (int)body_size);
     if (err == ESP_OK) err = send_all(client, prefix, prefix_size, deadline);
     char buffer[1024];
@@ -82,6 +84,9 @@ esp_err_t audio_upload(const char *url, const char *path, upload_response_t *res
         }
         err = send_all(client, buffer, (int)received, deadline);
         remaining -= received;
+        if (err == ESP_OK && progress != NULL) {
+            progress((uint32_t)(info.st_size - remaining), (uint32_t)info.st_size, context);
+        }
     }
     if (fclose(file) != 0 && err == ESP_OK) err = ESP_FAIL;
     if (err == ESP_OK) err = send_all(client, suffix, suffix_size, deadline);

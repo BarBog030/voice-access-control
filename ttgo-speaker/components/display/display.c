@@ -1,8 +1,9 @@
 #include "display.h"
 
-#include <string.h>
+#include <inttypes.h>
 #include <stdio.h>
-#include "display_font.h"
+#include <string.h>
+#include "display_scene.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
@@ -10,17 +11,23 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_vendor.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "sdkconfig.h"
 
-enum { WIDTH = 240, HEIGHT = 135, STRIPE_HEIGHT = 8 };
+#if CONFIG_TTGO_LCD_ENABLED
+enum { WIDTH = DISPLAY_WIDTH, HEIGHT = DISPLAY_HEIGHT, STRIPE_HEIGHT = 8,
+       UI_STACK_BYTES = 6144, FRAME_INTERVAL_MS = 80 };
 static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t transfer_done;
 static uint16_t *stripe;
-static bool enabled;
+static QueueHandle_t updates;
+static TaskHandle_t ui_task;
+static bool enabled; /* After initialization, owned only by display_task. */
 
-#if CONFIG_TTGO_LCD_ENABLED
 static bool transfer_completed(esp_lcd_panel_io_handle_t io,
                                esp_lcd_panel_io_event_data_t *event, void *context)
 {
@@ -29,114 +36,150 @@ static bool transfer_completed(esp_lcd_panel_io_handle_t io,
     xSemaphoreGiveFromISR((SemaphoreHandle_t)context, &woken);
     return woken == pdTRUE;
 }
-#endif
 
-static char next_character(const char **text)
+static bool render_region(const display_scene_t *frame, uint32_t elapsed, int top, int bottom)
 {
-    const unsigned char *p = (const unsigned char *)*text;
-    unsigned value = *p++;
-    if (value >= 0xc2 && value <= 0xdf && *p >= 0x80 && *p <= 0xbf) {
-        value = ((value & 31) << 6) | (*p++ & 63);
-    } else if (value >= 0x80) {
-        while (*p >= 0x80 && *p <= 0xbf) ++p;
-        value = '?';
+    for (int y = top; y < bottom; y += STRIPE_HEIGHT) {
+        const int height = bottom - y < STRIPE_HEIGHT ? bottom - y : STRIPE_HEIGHT;
+        display_scene_render(frame, elapsed, y, height, stripe);
+        for (int i = 0; i < WIDTH * height; ++i) {
+            stripe[i] = (uint16_t)((stripe[i] >> 8) | (stripe[i] << 8));
+        }
+        const esp_err_t err = esp_lcd_panel_draw_bitmap(panel, 0, y, WIDTH, y + height, stripe);
+        if (err != ESP_OK || xSemaphoreTake(transfer_done, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            /* A timed-out DMA may still reference stripe: retain its memory. */
+            ESP_LOGE("display", "LCD transfer failed; audio remains available");
+            return false;
+        }
     }
-    *text = (const char *)p;
-    switch (value) {
-    case 0x104: case 0x105: return 'A';
-    case 0x106: case 0x107: return 'C';
-    case 0x118: case 0x119: return 'E';
-    case 0x141: case 0x142: return 'L';
-    case 0x143: case 0x144: return 'N';
-    case 0xd3: case 0xf3: return 'O';
-    case 0x15a: case 0x15b: return 'S';
-    case 0x179: case 0x17a: case 0x17b: case 0x17c: return 'Z';
-    default:
-        if (value >= 'a' && value <= 'z') value -= 'a' - 'A';
-        return value < 128 ? (char)value : '?';
-    }
+    return true;
 }
 
-static uint8_t glyph_column(char character, int column)
+static unsigned upload_phase(const display_scene_t *s)
 {
-    if (character >= 'A' && character <= 'Z') return letter_glyphs[character - 'A'][column];
-    if (character >= '0' && character <= '9') return digit_glyphs[character - '0'][column];
-    if (character == ' ') return 0;
-    if (character == '-') return 0x08;
-    if (character == '_') return 0x40;
-    if (character == '.') return column == 2 ? 0x40 : 0;
-    static const uint8_t question[] = {2,1,0x51,9,6};
-    return question[column];
+    return s->total == 0 ? 0 : s->completed < s->total ? 1 : 2;
 }
 
-static void draw_text(int stripe_y, int start_y, const char *text, uint16_t color, bool wrap)
+static void display_task(void *arg)
 {
-    int x = 12, y = start_y;
-    while (*text && y < HEIGHT - 8) {
-        const char character = next_character(&text);
-        if (wrap && x + 10 >= WIDTH - 12) { x = 12; y += 18; }
-        if (y + 14 > HEIGHT - 4) break;
-        if (x + 10 >= WIDTH) break;
-        for (int column = 0; column < 5; ++column) {
-            const uint8_t bits = glyph_column(character, column);
-            for (int row = 0; row < 7; ++row) {
-                if (!(bits & (1u << row))) continue;
-                for (int dy = 0; dy < 2; ++dy) {
-                    const int py = y + row * 2 + dy;
-                    if (py < stripe_y || py >= stripe_y + STRIPE_HEIGHT || py >= HEIGHT) continue;
-                    stripe[(py - stripe_y) * WIDTH + x + column * 2] = color;
-                    stripe[(py - stripe_y) * WIDTH + x + column * 2 + 1] = color;
-                }
+    (void)arg;
+    display_scene_t current = {.state = DISPLAY_STARTING};
+    display_scene_t incoming;
+    uint8_t smoothed[DISPLAY_BARS] = {0};
+    int64_t changed_at = esp_timer_get_time();
+    TickType_t wake = xTaskGetTickCount();
+    uint32_t frames = 0;
+    int64_t maximum_frame_us = 0;
+    while (enabled) {
+        bool full = frames == 0;
+        if (xQueueReceive(updates, &incoming, 0) == pdTRUE) {
+            const bool new_screen = incoming.state != current.state ||
+                strcmp(incoming.detail, current.detail) != 0 ||
+                incoming.has_score != current.has_score ||
+                (incoming.has_score && incoming.score != current.score) ||
+                incoming.result_hold_ms != current.result_hold_ms;
+            if (new_screen) {
+                full = true;
+                changed_at = esp_timer_get_time();
+                memset(smoothed, 0, sizeof(smoothed));
+                ESP_LOGI("display", "Screen=%d frames=%" PRIu32 " max_frame=%" PRId64
+                         " ms stack_free=%u B", (int)incoming.state, frames,
+                         maximum_frame_us / 1000, (unsigned)uxTaskGetStackHighWaterMark(NULL));
+            }
+            if (incoming.state == DISPLAY_UPLOADING && upload_phase(&incoming) != upload_phase(&current)) full = true;
+            current = incoming;
+        }
+        display_scene_t frame = current;
+        for (int i = 0; i < DISPLAY_BARS; ++i) {
+            const int target = current.levels[i];
+            const int previous = smoothed[i];
+            smoothed[i] = (uint8_t)(target > previous ? (previous + 3 * target) / 4 :
+                                                       (3 * previous + target) / 4);
+            frame.levels[i] = smoothed[i];
+        }
+        const uint32_t elapsed = (uint32_t)((esp_timer_get_time() - changed_at) / 1000);
+        const int64_t started = esp_timer_get_time();
+        if (full) {
+            enabled = render_region(&frame, elapsed, 0, HEIGHT);
+        } else {
+            /* Static headers and text stay in panel RAM. No full framebuffer. */
+            size_t count = 0;
+            const display_region_t *regions = display_scene_dynamic_regions(current.state, &count);
+            for (size_t i = 0; i < count && enabled; ++i) {
+                enabled = render_region(&frame, elapsed, regions[i].top, regions[i].bottom);
             }
         }
-        x += 12;
-    }
-}
-
-static void render(display_state_t state, const char *detail, const char *footer)
-{
-    if (!enabled) return;
-    static const char *labels[] = {"STARTING", "READY", "PREPARING", "RECORDING",
-        "FINALIZING", "SENDING", "AUTHENTICATED", "NOT RECOGNIZED", "SAVED", "ERROR"};
-    if ((unsigned)state >= sizeof(labels) / sizeof(*labels)) return;
-    uint16_t accent = state == DISPLAY_ACCEPTED ? 0x07e0 :
-                      state == DISPLAY_ERROR ? 0xf800 : state == DISPLAY_REJECTED ? 0xffe0 : 0x07ff;
-    accent = (uint16_t)((accent >> 8) | (accent << 8));
-    char preview[55]; /* Results reserve the third detail line for SCORE. */
-    const size_t limit = footer != NULL ? 36 : 54;
-    size_t count = 0;
-    if (detail == NULL) detail = "";
-    while (*detail && count < limit) preview[count++] = next_character(&detail);
-    preview[count] = '\0';
-    if (*detail) memcpy(preview + limit - 3, "...", 3);
-    for (int y = 0; y < HEIGHT; y += STRIPE_HEIGHT) {
-        for (int i = 0; i < WIDTH * STRIPE_HEIGHT; ++i) stripe[i] = 0;
-        if (y == 0) for (int i = 0; i < WIDTH * 3; ++i) stripe[i] = accent;
-        draw_text(y, 14, "TTGO SPEAKER", 0xffff, false);
-        draw_text(y, 44, labels[state], accent, false);
-        draw_text(y, 76, preview, 0xffff, true);
-        if (footer != NULL) draw_text(y, 116, footer, 0xffff, false);
-        const int end = y + STRIPE_HEIGHT < HEIGHT ? y + STRIPE_HEIGHT : HEIGHT;
-        esp_err_t err = esp_lcd_panel_draw_bitmap(panel, 0, y, WIDTH, end, stripe);
-        if (err != ESP_OK || xSemaphoreTake(transfer_done, pdMS_TO_TICKS(1000)) != pdTRUE) {
-            enabled = false; /* Retain DMA storage if an outstanding transfer timed out. */
-            ESP_LOGE("display", "LCD transfer failed; recording can continue");
-            return;
+        const int64_t duration = esp_timer_get_time() - started;
+        if (duration > maximum_frame_us) maximum_frame_us = duration;
+        ++frames;
+        if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(FRAME_INTERVAL_MS)) == pdFALSE) {
+            wake = xTaskGetTickCount(); /* Drop missed frames, never busy catch up. */
         }
     }
+    vTaskDelete(NULL);
 }
+
+static void publish(const display_scene_t *scene)
+{
+    /* The queue is created before callers can publish and lives until reboot.
+     * Complete snapshots allow dropping intermediate telemetry, never PCM. */
+    if (updates != NULL) (void)xQueueOverwrite(updates, scene);
+}
+
+static display_scene_t screen(display_state_t state, const char *detail)
+{
+    display_scene_t scene = {.state = state, .result_hold_ms = CONFIG_TTGO_RESULT_HOLD_MS};
+    if (detail != NULL) snprintf(scene.detail, sizeof(scene.detail), "%s", detail);
+    return scene;
+}
+#endif
 
 void display_show(display_state_t state, const char *detail)
 {
-    render(state, detail, NULL);
+#if CONFIG_TTGO_LCD_ENABLED
+    const display_scene_t scene = screen(state, detail);
+    publish(&scene);
+#else
+    (void)state; (void)detail;
+#endif
 }
 
 void display_show_result(display_state_t state, const char *detail, bool has_score, double score)
 {
-    char footer[24];
-    if (has_score) snprintf(footer, sizeof(footer), "SCORE %.4f", score);
-    else snprintf(footer, sizeof(footer), "SCORE --");
-    render(state, detail, footer);
+#if CONFIG_TTGO_LCD_ENABLED
+    display_scene_t scene = screen(state, detail);
+    scene.has_score = has_score;
+    scene.score = score;
+    publish(&scene);
+#else
+    (void)state; (void)detail; (void)has_score; (void)score;
+#endif
+}
+
+void display_recording_progress(const int16_t *samples, uint32_t count,
+                                uint32_t received, uint32_t target)
+{
+#if CONFIG_TTGO_LCD_ENABLED
+    display_scene_t scene = screen(DISPLAY_RECORDING, "");
+    scene.completed = received;
+    scene.total = target;
+    display_audio_levels(samples, count, scene.levels);
+    publish(&scene);
+#else
+    (void)samples; (void)count; (void)received; (void)target;
+#endif
+}
+
+void display_upload_progress(uint32_t sent, uint32_t total)
+{
+#if CONFIG_TTGO_LCD_ENABLED
+    display_scene_t scene = screen(DISPLAY_UPLOADING, "");
+    scene.completed = sent;
+    scene.total = total;
+    publish(&scene);
+#else
+    (void)sent; (void)total;
+#endif
 }
 
 esp_err_t display_init(void)
@@ -177,11 +220,21 @@ esp_err_t display_init(void)
         (err = esp_lcd_panel_mirror(panel, true, false)) != ESP_OK ||
         (err = esp_lcd_panel_set_gap(panel, 40, 53)) != ESP_OK ||
         (err = esp_lcd_panel_disp_on_off(panel, true)) != ESP_OK) goto failed;
+    updates = xQueueCreate(1, sizeof(display_scene_t));
+    if (updates == NULL) { err = ESP_ERR_NO_MEM; goto failed; }
     enabled = true;
     display_show(DISPLAY_STARTING, "");
-    gpio_set_level(4, enabled ? 1 : 0);
-    return enabled ? ESP_OK : ESP_FAIL;
+    if (xTaskCreate(display_task, "display", UI_STACK_BYTES, NULL, 1, &ui_task) != pdPASS) {
+        enabled = false;
+        err = ESP_ERR_NO_MEM;
+        goto failed;
+    }
+    gpio_set_level(4, 1);
+    ESP_LOGI("display", "UI task: %u B stack, priority 1; %zu B snapshot; %u B DMA stripe",
+             UI_STACK_BYTES, sizeof(display_scene_t), WIDTH * STRIPE_HEIGHT * 2);
+    return ESP_OK;
 failed:
+    if (updates != NULL) { vQueueDelete(updates); updates = NULL; }
     if (panel != NULL) { esp_lcd_panel_del(panel); panel = NULL; }
     if (io != NULL) esp_lcd_panel_io_del(io);
     if (bus_created) spi_bus_free(SPI2_HOST);

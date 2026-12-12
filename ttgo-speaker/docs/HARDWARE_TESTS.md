@@ -10,7 +10,7 @@ reliability or recognition-accuracy benchmarks.
 
 | Check | Result |
 | --- | --- |
-| Host tests | 24/24 groups covering audio/WAV, session logic, debounce, file failures and JSON. |
+| Host tests | 25/25 groups covering audio/WAV, session logic, debounce, file failures, JSON and UI rendering. |
 | Generator self-test | 7/7, including busy admission, queue timeout, invalid DATA, insufficient space and recovery. |
 | Microphone/storage | 10/10 local recordings: 80,000 samples, 160,044 B each, no reported DMA loss. |
 | Upload integrity | Three generator and three microphone uploads completed; generator PCM matched sample by sample. |
@@ -31,6 +31,33 @@ Key measurements:
 - **TCP cleanup:** after six HTTP/1.1 uploads and 130 s idle, heap recovered
   from 176,236 to 177,548 B. The startup task stayed alive throughout.
   This matches temporary TCP resource retention, with no lasting loss in that run.
+
+## Animated UI validation
+
+The new UI adds a lower-priority display task; the table above otherwise
+preserves baseline device results. A separate six-recording microphone series
+checked the UI with accepted/rejected fixtures, missing/negative SCORE, HTTP 503
+and recovery. All six uploaded WAVs contained 80,000 samples / 160,044 bytes,
+with no recording errors or reported DMA loss. Acceptance fixtures are labeled
+`TEST LCD ONLY`, not real recognition results.
+
+- Observed queue depth: 2/8; maximum PCM write: 210 ms.
+- Minimum free heap: 150,376 B; recorder stack reserve: 1968 B; UI stack reserve: 4380 B.
+- UI targets 12.5 Hz. Flash writes delayed some frames (maximum observed
+  frame wall time 176 ms); audio tasks have higher priority.
+- Host tests compare stripe and partial redraws with the complete frame,
+  check bounds and exercise long/Polish names, missing/negative scores, silence
+  and full-scale negative PCM. Address/undefined-behavior sanitizers also pass.
+- The generator fault-injection self-test was repeated with animated UI enabled:
+  7/7 cases passed, including queue timeout, invalid DATA, insufficient space
+  and recovery. No LCD transfer failure or panic was reported.
+- Three additional input/error fixtures passed on the device: HTTP 400 short
+  speech showed the amber retry screen without SCORE; HTTP 200 rejection showed
+  SCORE 0.4317; HTTP 503 remained a red server error. All recordings were complete.
+  A five-second silent WAV sent to the real API confirmed its HTTP 400 message.
+
+Physical color/readability approval remains a manual check. These tests do not
+measure recognition accuracy or establish a worst-case frame-time bound.
 
 ## First boot and self-test
 
@@ -68,6 +95,11 @@ The [HTTP fixtures](../tests/hardware/http_scenarios.json) cover fragmentation,
 503, malformed/oversized/truncated replies, delayed headers, disconnects and
 recovery. [SCORE fixtures](../tests/hardware/score_scenarios.json) use count 4.
 Their `TEST LCD ONLY` acceptance is a fixture, not a model result.
+
+[Input fixtures](../tests/hardware/input_scenarios.json) use count 3 to distinguish
+HTTP 400 insufficient speech, HTTP 200 rejection with SCORE, and HTTP 503.
+The first is an amber retry hint with no model score; the second is a normal
+negative match; the third remains a red server error.
 
 Additional [Kconfig](../main/Kconfig.projbuild) controls:
 `TTGO_BOOT_WIFI_CYCLE` stops Wi-Fi for recording 2 and restarts it before 3;

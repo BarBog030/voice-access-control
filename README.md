@@ -13,18 +13,30 @@ browser panels, and the original model experiments.
 
 **Start with the firmware:** [Setup and source](ttgo-speaker/README.md) · [Task diagrams and architecture](ttgo-speaker/docs/ARCHITECTURE.md) · [Test results](ttgo-speaker/docs/HARDWARE_TESTS.md)
 
+<table>
+  <tr><th>Live recording</th><th>Recognized speaker</th></tr>
+  <tr>
+    <td><a href="ttgo-speaker/docs/images/ui/recording.png"><img src="ttgo-speaker/docs/images/ui/recording.png" width="360" alt="TTGO recording screen with amplitude bars and sample-count progress"/></a></td>
+    <td><a href="ttgo-speaker/docs/images/ui/accepted.png"><img src="ttgo-speaker/docs/images/ui/accepted.png" width="360" alt="TTGO accepted result with an example username and similarity score"/></a></td>
+  </tr>
+</table>
+
+*Firmware renderer previews with illustrative data. [All display states](ttgo-speaker/docs/UI.md).*
+
 ## Embedded design
 
-- **Two FreeRTOS tasks:** audio capture produces PCM blocks; the recorder owns
-  the file, upload and LCD. A bounded queue transfers data, notifications signal
-  work, and atomic request admission rejects button presses while busy.
+- **Three FreeRTOS tasks:** capture produces PCM blocks, the recorder owns
+  the session/file/upload, and a lower-priority UI task owns the LCD. Audio
+  uses a bounded queue; the UI coalesces snapshots without delaying capture.
+  Notifications signal work; atomic admission rejects requests while busy.
 - **Streaming audio:** I2S DMA, 24-bit to PCM16 conversion and buffered LittleFS
   writes. The five-second, 16 kHz mono WAV is 160,044 bytes; it is never held
   entirely in RAM.
 - **Device integration:** interrupt-driven button, event-driven Wi-Fi,
-  multipart HTTP upload and ST7789 display. Capture, storage and network
+  multipart HTTP upload and an animated ST7789 interface with live amplitude,
+  recording/upload progress and a result card. Capture, storage and network
   failures return the device to READY.
-- **Verification:** 24 host test groups plus on-device recording, upload
+- **Verification:** 25 host test groups plus on-device recording, upload
   integrity, HTTP faults and Wi-Fi recovery checks. See the
   [measurements and test scope](ttgo-speaker/docs/HARDWARE_TESTS.md).
 
