@@ -1,6 +1,6 @@
 # Architecture
 
-[Setup](../README.md) · [Test results](HARDWARE_TESTS.md)
+[System overview](../../README.md) · [Setup](../README.md) · [Test results](HARDWARE_TESTS.md)
 
 ## Data flow
 

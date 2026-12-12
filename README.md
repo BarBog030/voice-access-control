@@ -2,9 +2,9 @@
 
 **Master's thesis · Bartłomiej Bogusz · AGH University of Krakow · 2025**
 
-Speaker embedding experiments and a working local application for voice enrollment and identification. The original thesis combined these components with an ESP32 audio-capture client; firmware is maintained separately and is not included in this repository. Neural inference runs on the server.
+An end-to-end voice authentication project: ESP32 audio capture, a recognition API with browser interfaces, and speaker embedding experiments. The ESP32 records speech and displays the result; neural inference runs on the server.
 
-[speaker-auth README](speaker-auth/README.md) · [speaker-id README](speaker-id/README.md) · [Architecture](#system-architecture) · [Results](#experimental-results)
+[Device setup](ttgo-speaker/README.md) · [API and web setup](speaker-auth/README.md#local-setup) · [Model research](speaker-id/README.md) · [Architecture](#system-architecture)
 
 ## Repository map
 
@@ -12,6 +12,11 @@ Speaker embedding experiments and a working local application for voice enrollme
 | --- | --- | --- |
 | **speaker-auth** | FastAPI service, SQLite voiceprints, Streamlit user/admin panels, bundled model | [README](speaker-auth/README.md) · [Run locally](speaker-auth/README.md#local-setup) |
 | **speaker-id** | Feature preparation, embedding models, triplet-loss training, historical evaluation | [README](speaker-id/README.md) · [Results](speaker-id/README.md#results-and-operating-points) |
+| **ttgo-speaker** | ESP-IDF/FreeRTOS firmware: INMP441 capture, LittleFS WAV storage, Wi-Fi upload and LCD result | [README](ttgo-speaker/README.md) · [Architecture](ttgo-speaker/docs/ARCHITECTURE.md) · [Device tests](ttgo-speaker/docs/HARDWARE_TESTS.md) |
+
+Each component has its own build environment. Start the API and browser panels
+from `speaker-auth`; build firmware from `ttgo-speaker`. For device access,
+the API must listen on its LAN interface, e.g. `--host 0.0.0.0`.
 
 ## System architecture
 
@@ -31,37 +36,41 @@ flowchart LR
     class Checkpoint model
 ```
 
-### Application runtime · speaker-auth
+### Application runtime · speaker-auth + ttgo-speaker
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear", "nodeSpacing": 45, "rankSpacing": 35, "wrappingWidth": 340}, "themeVariables": {"fontFamily": "Arial, sans-serif", "fontSize": "16px"}}}%%
 flowchart TB
     Input["AUDIO CLIENTS<br/>Browser microphone · WAV / FLAC · PCM"]
+    Device["ESP32 · ESP-IDF / FreeRTOS<br/>INMP441 → 5 s WAV<br/>LittleFS · HTTP upload"]
     Audio["FASTAPI · SHARED AUDIO PIPELINE<br/>16 kHz mono · Silero VAD · 40 log-mel<br/>300-frame windows · step 120"]
-    Encoder["SPEAKER ENCODER<br/>Bi-LSTM · attention · statistical pooling<br/>Mean 256-D recording embedding"]
+    Encoder["SPEAKER ENCODER<br/>Bi-LSTM default / optional ECAPA-inspired TDNN<br/>Mean 256-D recording embedding"]
     Enroll["ENROLLMENT<br/>Average three recordings<br/>Store reference voiceprint"]
-    Identify["IDENTIFICATION<br/>1:N cosine · threshold 0.54<br/>Match user or reject"]
+    Identify["IDENTIFICATION<br/>1:N cosine · configurable threshold<br/>Match user or reject"]
     DB[("SQLite<br/>Users + reference voiceprints")]
+    Result["RESULT<br/>Browser UI / ESP32 LCD<br/>Decision + similarity score"]
 
     Input --> Audio --> Encoder
+    Device --> Audio
     Encoder --> Enroll
     Encoder --> Identify
     Enroll --> DB
-    Identify --> DB
+    DB --> Identify
+    Identify --> Result
 
     classDef client fill:#eff6ff,stroke:#3b82f6,color:#1e3a8a,stroke-width:1.5px
     classDef process fill:#f0fdfa,stroke:#0d9488,color:#134e4a,stroke-width:1.5px
     classDef model fill:#0f766e,stroke:#115e59,color:#ffffff,stroke-width:2px
     classDef decision fill:#fffbeb,stroke:#d97706,color:#78350f,stroke-width:1.5px
     classDef storage fill:#f8fafc,stroke:#64748b,color:#0f172a,stroke-width:1.5px
-    class Input client
+    class Input,Device,Result client
     class Audio,Enroll process
     class Encoder model
     class Identify decision
     class DB storage
 ```
 
-The selected checkpoint is loaded once by the API; enrollment and identification share the same encoder. A separate Streamlit administrator panel lists/deletes users through API-key-protected routes.
+The selected checkpoint is loaded once by the API; enrollment and identification share the same encoder. A separate Streamlit administrator panel lists/deletes users through API-key-protected routes. The ESP32 uses the same upload endpoint as the browser and shows the returned decision and best score.
 
 ## Application demonstration
 
@@ -96,17 +105,28 @@ xychart-beta horizontal
 | 40 MFCC coefficients | 2.44% | 2.96% |
 | 40 MFCC + delta + delta-delta | 2.20% | 3.02% |
 
-The convolutional model is labeled “ECAPA-TDNN” in the thesis; the source is an SE residual/attentive-pooling variant without canonical Res2Net or multi-layer feature aggregation. The compact Bi-LSTM was selected for serving. Reported model sizes are about 3.5 MB versus 28 MB; they do not measure execution latency.
+The convolutional model is labeled “ECAPA-TDNN” in the thesis; the source is an SE residual/attentive-pooling variant without canonical Res2Net or multi-layer feature aggregation. The compact Bi-LSTM is the bundled serving default; the API also supports a locally supplied ECAPA checkpoint. Reported model sizes are about 3.5 MB versus 28 MB; they do not measure execution latency.
 
 EER is a **pairwise** operating point, not identification accuracy. These figures describe the completed thesis experiments. [Original DET plots and research scope](speaker-id/README.md#results-and-operating-points).
 
 ## Project status
 
-Completed master's thesis research with a local Python 3.12 demonstration app. The repository includes one trained serving checkpoint; datasets, recordings, caches, and raw logs are not bundled. Firmware is maintained separately. Replay, voice-cloning, and liveness protection are outside the demo's scope.
+Completed master's thesis research with a local Python 3.12 demonstration app
+and a tested ESP-IDF reimplementation of the device firmware. Firmware checks
+include 24 host test groups and on-device storage, HTTP and Wi-Fi recovery tests.
+See [recorded results](ttgo-speaker/docs/HARDWARE_TESTS.md).
+
+The repository includes one trained serving checkpoint; datasets, recordings,
+caches and raw logs are not bundled. Firmware was imported with its original
+history and is now maintained here as ordinary files. Replay, voice-cloning
+and liveness protection are outside the demo's scope.
 
 ## License and credits
 
-Original source, documentation/figures, and the bundled serving checkpoint are under [MIT](LICENSE). External dependencies, including the separately downloaded Silero VAD, retain their own licenses; their code and binaries are not bundled.
+Original source, including firmware, documentation/figures, and the bundled
+serving checkpoint are under [MIT](LICENSE). External dependencies retain their
+own licenses. Silero VAD is downloaded separately; ESP-IDF components are resolved
+at build time. [Firmware dependency notices](ttgo-speaker/docs/THIRD_PARTY.md).
 
 Datasets used in the thesis experiments (recordings are not redistributed):
 

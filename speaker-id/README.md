@@ -6,7 +6,7 @@ PyTorch · librosa · Silero VAD · LibriSpeech · MUSAN
 
 [Project overview](../README.md) · [speaker-auth README](../speaker-auth/README.md) · [Results](#results-and-operating-points) · [Architecture and figures](docs/ARCHITECTURE.md)
 
-I implemented and compared Bi-LSTM and ECAPA-TDNN-inspired encoders trained with online cosine triplet loss. The experiments informed the choice of a compact Bi-LSTM for the [speaker-auth application](../speaker-auth/README.md). Inference runs on the server; the original thesis also included an IoT audio client, whose firmware is maintained separately.
+I implemented and compared Bi-LSTM and ECAPA-TDNN-inspired encoders trained with online cosine triplet loss. The experiments informed the choice of a compact Bi-LSTM for the [speaker-auth application](../speaker-auth/README.md). Inference runs on the server; the [ESP-IDF client](../ttgo-speaker/README.md) captures audio and displays the result.
 
 This folder preserves the completed research. Results below come from the original thesis and defense presentation.
 

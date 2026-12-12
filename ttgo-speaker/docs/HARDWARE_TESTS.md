@@ -34,7 +34,7 @@ Key measurements:
 
 ## First boot and self-test
 
-From the repository root, with ESP-IDF active:
+From the `ttgo-speaker` directory, with ESP-IDF active:
 
 ```bash
 cmake -S . -B build-self-test -G Ninja -DIDF_TARGET=esp32 \

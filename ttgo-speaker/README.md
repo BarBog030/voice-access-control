@@ -14,7 +14,7 @@ thesis using native ESP-IDF drivers and an explicit producer/consumer design.
 - **Integration:** event-driven Wi-Fi, streaming HTTP multipart upload and a
   native ST7789 display driver.
 
-[Architecture](docs/ARCHITECTURE.md) · [Hardware tests](docs/HARDWARE_TESTS.md) · [Dependencies](docs/THIRD_PARTY.md)
+[System overview](../README.md) · [Backend setup](../speaker-auth/README.md#local-setup) · [Architecture](docs/ARCHITECTURE.md) · [Hardware tests](docs/HARDWARE_TESTS.md) · [Dependencies](docs/THIRD_PARTY.md)
 
 ## Hardware
 
@@ -32,9 +32,10 @@ and recording button on GPIO35. Audio comes from an **INMP441** microphone:
 Tested with **ESP-IDF v6.1**, target `esp32`. The Component Manager resolves
 pinned cJSON and LittleFS dependencies during CMake configuration.
 
-From the repository root:
+From the monorepo root, enter the firmware directory:
 
 ```bash
+cd ttgo-speaker
 source ~/esp/esp-idf-v6.1/export.sh  # Adjust to your SDK location.
 cp sdkconfig.local.defaults.example sdkconfig.local.defaults
 ```
@@ -66,7 +67,8 @@ Without the microphone profile, the default source is a paced test generator.
 
 ## Verification
 
-After configuring the firmware once to fetch dependencies, run the host tests:
+From `ttgo-speaker`, after configuring the firmware once to fetch dependencies,
+run the host tests:
 
 ```bash
 cmake -S tests/host -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Debug

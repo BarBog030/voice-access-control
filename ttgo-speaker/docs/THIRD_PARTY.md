@@ -1,10 +1,10 @@
 # Dependencies and attribution
 
-[Project overview](../README.md)
+[Firmware overview](../README.md) · [Full system](../../README.md)
 
 Firmware is a C/ESP-IDF reimplementation of Bartłomiej Bogusz's master's thesis
-prototype, `ttgo-proj/speaker-auth`. Speaker models and inference belong to
-the separate backend.
+prototype, `ttgo-proj/speaker-auth`. Speaker models and inference run in the
+[speaker-auth backend](../../speaker-auth/README.md).
 
 | Dependency | Version | License / notice |
 | --- | --- | --- |
@@ -19,4 +19,4 @@ bitmap font. Board pin assignments follow the classic LILYGO TTGO T-Display;
 panel offsets were checked against the TFT_eSPI rotation configuration.
 TFT_eSPI is not linked into the firmware.
 
-A project-level license for the original firmware has not yet been added.
+The original firmware is covered by the repository's [MIT license](../../LICENSE).
