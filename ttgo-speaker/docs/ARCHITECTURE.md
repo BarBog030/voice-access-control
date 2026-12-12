@@ -8,17 +8,22 @@ The ESP32 captures and transports audio; the server recognises speakers.
 
 ```mermaid
 flowchart LR
-    Mic["INMP441 / generator"] --> Capture["audio_capture_task"]
-    Capture -->|DATA, END, ERROR| Queue["8-item queue"]
-    Queue --> Recorder["recorder_task"]
+    Mic["INMP441 / generator"] --> Capture["audio_capture_task<br/>Priority 2"]
+    Capture -->|DATA, END, ERROR| Queue["PCM FIFO<br/>8 × 2060 B"]
+    Queue --> Recorder["recorder_task<br/>Priority 2"]
     Button["GPIO35 ISR"] -->|notification| Recorder
     Recorder -. start / cancel .-> Capture
     Recorder --> WAV["LittleFS WAV"]
     WAV -->|HTTP multipart| API["Speaker recognition API"]
     API -->|decision and score| Recorder
-    Recorder -->|"latest snapshot; 1-item overwrite queue"| UI["display_task"]
+    Recorder -->|"complete snapshot"| View["UI queue<br/>1 × 192 B, overwrite"]
+    View --> UI["display_task<br/>Priority 1"]
     UI -->|"SPI DMA stripes"| LCD["ST7789"]
 ```
+
+Every PCM block must reach the recorder. UI snapshots may replace older ones:
+the screen needs the latest progress, so a slow frame never creates a backlog
+of drawing requests. Queue sizes above exclude kernel overhead.
 
 ## Ownership and concurrency
 
@@ -44,6 +49,50 @@ coordinates them. Pure C modules are also compiled by the host tests.
   DATA. All 80,000 samples plus END are required. On failure, the recorder cancels
   capture and drains to the terminal message before accepting another request.
   DATA sends time out after 50 ms; terminal delivery waits for the draining consumer.
+
+## Recording session
+
+<details>
+<summary><strong>From the button press to the displayed result</strong></summary>
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant ISR as Button ISR
+    participant R as recorder_task
+    participant C as audio_capture_task
+    participant F as LittleFS
+    participant D as display_task / LCD
+    participant API as Server
+    User->>ISR: Press GPIO35
+    ISR->>ISR: Debounce and atomically reserve a session
+    ISR->>R: FromISR notification
+    R->>F: Check space, open .part, write WAV header
+    R->>D: Recording snapshot, 0 / 80,000 samples
+    R->>C: Start notification
+    C->>C: Start I2S and discard startup samples
+    loop Until 80,000 samples are queued
+        C->>R: DATA through FIFO, copied by value
+        R->>F: Append PCM through 8 KiB buffer
+        R->>D: Latest amplitude and sample count
+    end
+    C->>C: Stop and release I2S
+    C->>R: END through the same FIFO
+    R->>F: Flush buffer, close file, rename to WAV
+    R->>API: Upload completed WAV
+    R->>D: Upload progress, then server-wait snapshot
+    API-->>R: Decision or request error
+    R->>D: Result or retry-hint snapshot
+    Note over R,D: UI renders independently while recorder holds the result, default 4 s
+    R->>R: Finish session and reopen request admission
+```
+
+This shows successful capture/storage followed by an API request. UI arrows
+publish snapshots without waiting for drawing; the display task may coalesce
+updates. Capture and storage failures instead follow the cancel/drain paths
+in the task diagrams below.
+
+</details>
 
 ## Task control flow
 
@@ -172,7 +221,22 @@ allocator, kernel and driver overhead. The whole WAV is never buffered in RAM.
 ## File lifecycle
 
 [Session states](../main/recorder_session.c) are
-`IDLE → RECORDING → FINALIZING → IDLE`, with `DRAINING` on stream errors.
+owned by the recorder:
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> RECORDING: Request admitted
+    RECORDING --> DRAINING: Consumer detects an invalid block or write failure
+    RECORDING --> FINALIZING: END / ERROR, or preparation / start failure
+    DRAINING --> FINALIZING: END / ERROR received
+    FINALIZING --> IDLE: Resources released and result hold complete
+```
+
+These are session states, not LCD labels. `RECORDING` includes file preparation;
+`FINALIZING` includes file completion, upload and result display. In `DRAINING`,
+the recorder cancels capture but keeps receiving until the terminal message
+arrives, allowing the producer to stop even when the queue was full.
 
 The recorder checks space for a WAV plus a 64 KiB reserve, then writes
 `/audio/recording.wav.part`. Fixed duration allows the final header to be
