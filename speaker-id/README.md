@@ -1,6 +1,6 @@
 # Speaker Embedding Experiments
 
-**Completed master's thesis research: two model families, three acoustic representations, 256-dimensional speaker embeddings.**
+**Two model families, three acoustic representations, 256-dimensional speaker embeddings.**
 
 PyTorch · librosa · Silero VAD · LibriSpeech · MUSAN
 
@@ -8,7 +8,7 @@ PyTorch · librosa · Silero VAD · LibriSpeech · MUSAN
 
 I implemented and compared Bi-LSTM and ECAPA-TDNN-inspired encoders trained with online cosine triplet loss. The experiments informed the choice of a compact Bi-LSTM for the [speaker-auth application](../speaker-auth/README.md). Inference runs on the server; the [ESP-IDF client](../ttgo-speaker/README.md) captures audio and displays the result.
 
-This folder preserves the completed research. Results below come from the original thesis and defense presentation.
+This folder preserves the model training and evaluation pipeline. Results below come from the original experiments and have not been recomputed.
 
 ## Results and operating points
 
@@ -18,17 +18,17 @@ This folder preserves the completed research. Results below come from the origin
 | 40 MFCC coefficients | 2.44% | 2.96% |
 | 40 MFCC + delta + delta-delta | 2.20% | 3.02% |
 
-Log-mel features performed best for both model families. The thesis reports approximate model sizes of **3.5 MB for Bi-LSTM** and **28 MB for the convolutional model**; the compact Bi-LSTM remains the bundled serving default. The API also supports a [locally supplied ECAPA checkpoint](../speaker-auth/README.md#use-a-locally-supplied-ecapa-checkpoint). This is a storage comparison, not a latency or on-device inference benchmark.
+Log-mel features performed best for both model families. Reported model sizes are approximately **3.5 MB for Bi-LSTM** and **28 MB for the convolutional model**; the compact Bi-LSTM remains the bundled serving default. The API also supports a [locally supplied ECAPA checkpoint](../speaker-auth/README.md#use-a-locally-supplied-ecapa-checkpoint). This is a storage comparison, not a latency or on-device inference benchmark.
 
 <table>
   <tr><th>Convolutional model · 40 log-mel</th><th>Bi-LSTM · 40 log-mel</th></tr>
   <tr>
-    <td><a href="docs/images/det-ecapa-logmel.png"><img src="docs/images/det-ecapa-logmel.png" width="460" alt="Original thesis DET curve: convolutional log-mel model, EER 1.95 percent"/></a></td>
-    <td><a href="docs/images/det-bilstm-logmel.png"><img src="docs/images/det-bilstm-logmel.png" width="460" alt="Original thesis DET curve: Bi-LSTM log-mel model, EER 2.61 percent"/></a></td>
+    <td><a href="docs/images/det-ecapa-logmel.png"><img src="docs/images/det-ecapa-logmel.png" width="460" alt="Original experiment DET curve: convolutional log-mel model, EER 1.95 percent"/></a></td>
+    <td><a href="docs/images/det-bilstm-logmel.png"><img src="docs/images/det-bilstm-logmel.png" width="460" alt="Original experiment DET curve: Bi-LSTM log-mel model, EER 2.61 percent"/></a></td>
   </tr>
 </table>
 
-*Original DET plots from thesis Table 3, p. 43. EER is the pairwise operating point where false acceptance and false rejection are equal; it is not identification accuracy. The application's default 0.54 acceptance threshold is a separate, configurable operating point. [Additional DET curves](docs/ARCHITECTURE.md#additional-det-curves).*
+*DET plots from the original experiments. EER is the pairwise operating point where false acceptance and false rejection are equal; it is not identification accuracy. The application's default 0.54 acceptance threshold is a separate, configurable operating point. [Additional DET curves](docs/ARCHITECTURE.md#additional-det-curves).*
 
 ## Research pipeline
 
@@ -45,7 +45,7 @@ flowchart TB
 
 The diagram summarizes the experiment design. The preserved preprocessing entry point prepares **clean features only**; augmentation helpers remain available in the source. Corpus downloads, combined-split preparation, and feature caches are not bundled.
 
-| Split reported in the thesis | LibriSpeech subsets | Speakers | Recordings |
+| Experiment split | LibriSpeech subsets | Speakers | Recordings |
 | --- | --- | ---: | ---: |
 | Training | train-clean-100 + train-clean-360 | 1,172 | 132,553 |
 | Development | dev-clean + dev-other | 73 | 5,567 |
@@ -56,7 +56,7 @@ The diagram summarizes the experiment design. The preserved preprocessing entry 
 ## Model architectures
 
 - **Bi-LSTM:** two bidirectional layers, 128 hidden units per direction, learned attention, weighted mean/std pooling, projection and L2 normalization.
-- **ECAPA-TDNN-inspired:** 1-D convolutions, four SE residual blocks, attentive statistics pooling, projection and L2 normalization. The thesis uses the shorter label “ECAPA-TDNN”; this implementation does not include canonical Res2Net blocks or multi-layer feature aggregation.
+- **ECAPA-TDNN-inspired:** 1-D convolutions, four SE residual blocks, attentive statistics pooling, projection and L2 normalization. This implementation does not include canonical Res2Net blocks or multi-layer feature aggregation.
 
 [Layer diagrams and dimensions](docs/ARCHITECTURE.md#model-architectures). The configured attention/pooling variants output 256-D embeddings.
 
@@ -68,7 +68,7 @@ $$
 L = \operatorname{mean}_{\text{active triplets}}\max(0,\;s(a,n)-s(a,p)+0.3)
 $$
 
-Here `s` is cosine similarity. Batches contain 10 speakers × 8 utterances. The thesis comparison reports 50,000 training steps per variant, development evaluation every 1,000 steps using 5,000 triplets, and final evaluation with 10,000 triplets. The retained configuration represents an individual experiment, not every reported run.
+Here `s` is cosine similarity. Batches contain 10 speakers × 8 utterances. The original comparison used 50,000 training steps per variant, development evaluation every 1,000 steps using 5,000 triplets, and final evaluation with 10,000 triplets. The retained configuration represents an individual experiment, not every reported run.
 
 ## Code map
 
@@ -83,6 +83,6 @@ Here `s` is cosine similarity. Batches contain 10 speakers × 8 utterances. The 
 
 ## Project status
 
-Completed thesis experiments; training and evaluation are retained for reference and have not been rerun. The [serving checkpoint](../speaker-auth/pretrained-models/README.md) is included under MIT. Datasets, feature caches, raw logs, and the other checkpoints are not bundled. To try the system, follow the [application setup](../speaker-auth/README.md#local-setup).
+Training and evaluation code is retained for reference; the experiments have not been rerun. The [serving checkpoint](../speaker-auth/pretrained-models/README.md) is included under MIT. Datasets, feature caches, raw logs, and the other checkpoints are not bundled. To try the system, follow the [application setup](../speaker-auth/README.md#local-setup).
 
 [MIT license](../LICENSE) · [Dataset and dependency attribution](../README.md#license-and-credits).

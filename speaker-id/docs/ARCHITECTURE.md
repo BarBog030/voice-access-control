@@ -55,10 +55,10 @@ flowchart TB
   </tr>
 </table>
 
-*Original thesis Table 3, p. 44. Log-mel curves and the six EER results are in the [research README](../README.md#results-and-operating-points).*
+*DET plots from the original experiments. Log-mel curves and the six EER results are in the [research README](../README.md#results-and-operating-points).*
 
 ## Experiment settings
 
-The thesis comparison uses 350-frame crops, 256-D embeddings, 10 speakers × 8 utterances per batch, and cosine triplet loss with margin 0.3. Current source defaults describe an individual experiment; corpus data, caches, raw logs, and per-experiment checkpoints are not bundled. The preparation entry point produces clean features; augmentation helpers remain in the source.
+The original model comparison uses 350-frame crops, 256-D embeddings, 10 speakers × 8 utterances per batch, and cosine triplet loss with margin 0.3. Current source defaults describe an individual experiment; corpus data, caches, raw logs, and per-experiment checkpoints are not bundled. The preparation entry point produces clean features; augmentation helpers remain in the source.
 
 The sliding-window evaluator averages window embeddings; the batched evaluator trims sampled utterances to a shared length. Both preserve the historical EER search over thresholds from 0 to 1. Trial sampling is random. The application uses separate 300-frame serving windows and a configurable acceptance threshold, defaulting to 0.54. See the [serving pipeline](../../speaker-auth/docs/ARCHITECTURE.md#audio-pipeline) and [API configuration](../../speaker-auth/README.md#configuration).

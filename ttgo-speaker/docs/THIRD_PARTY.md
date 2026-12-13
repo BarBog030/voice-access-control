@@ -2,8 +2,8 @@
 
 [Firmware overview](../README.md) · [Full system](../../README.md)
 
-Firmware is a C/ESP-IDF reimplementation of Bartłomiej Bogusz's master's thesis
-prototype, `ttgo-proj/speaker-auth`. Speaker models and inference run in the
+The firmware is written in C using ESP-IDF and FreeRTOS.
+Speaker models and inference run in the
 [speaker-auth backend](../../speaker-auth/README.md).
 
 | Dependency | Version | License / notice |

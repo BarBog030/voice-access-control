@@ -14,7 +14,7 @@
 | License | [MIT](../../LICENSE), copyright 2025-2026 Bartlomiej Bogusz |
 | SHA-256 | `9debc09c606e5a3c7fbc1cab91f8867cd6158a1800d06c21df5a47122e365b55` |
 
-The thesis uses LibriSpeech and MUSAN; [dataset attribution](../../README.md#license-and-credits) is separate from the license for these weights. Reported thesis EER values are historical; no exact mapping from this checkpoint to a reported benchmark is claimed. Silero VAD is downloaded separately on first use. No dataset recordings are included.
+The model experiments use LibriSpeech and MUSAN; [dataset attribution](../../README.md#license-and-credits) is separate from the license for these weights. Reported EER values come from earlier experiments; no exact mapping from this checkpoint to a reported benchmark is claimed. Silero VAD is downloaded separately on first use. No dataset recordings are included.
 
 ## Optional local ECAPA checkpoint
 

@@ -5,8 +5,7 @@ Press a button to record five seconds of speech. The device saves a WAV,
 uploads it to a speaker recognition API, and displays the decision and score.
 Inference runs on the server.
 
-This project reimplements the Arduino/PlatformIO prototype from my master's
-thesis using native ESP-IDF drivers and an explicit producer/consumer design.
+The firmware uses native ESP-IDF drivers and a producer/consumer design.
 
 - **Audio:** I2S DMA capture, PCM16 conversion and buffered LittleFS storage.
 - **Concurrency:** two audio/session tasks, a bounded PCM queue and an

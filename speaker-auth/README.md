@@ -4,7 +4,7 @@
 
 FastAPI · PyTorch · SQLite · Streamlit
 
-A master's thesis application that identifies speakers from microphone recordings, WAV/FLAC uploads, or raw PCM. Includes enrollment, identification with rejection, and an API-key-protected administrator panel. The trained Bi-LSTM checkpoint is bundled; no retraining is needed.
+An application that identifies speakers from microphone recordings, WAV/FLAC uploads, or raw PCM. Includes enrollment, identification with rejection, and an API-key-protected administrator panel. The trained Bi-LSTM checkpoint is bundled; no retraining is needed.
 
 [Project overview](../README.md) · [ESP32 firmware](../ttgo-speaker/README.md) · [speaker-id README](../speaker-id/README.md) · [Run locally](#local-setup) · [Architecture](docs/ARCHITECTURE.md)
 
@@ -18,7 +18,7 @@ A master's thesis application that identifies speakers from microphone recording
   </tr>
 </table>
 
-*Thesis screenshots; the current UI uses Streamlit's native recorder.*
+*Screenshots from an earlier application version; the current UI uses Streamlit's native recorder.*
 
 ## Shared audio pipeline
 
@@ -140,4 +140,4 @@ Interactive documentation: **http://localhost:8000/docs**. Routes cover `/regist
 
 ## Project status
 
-Completed thesis demo, tested locally under Python 3.12. This demo has no replay or liveness protection. [MIT license](../LICENSE) · [Bundled model](pretrained-models/README.md).
+Working demo, tested locally under Python 3.12. This demo has no replay or liveness protection. [MIT license](../LICENSE) · [Bundled model](pretrained-models/README.md).

@@ -9,15 +9,14 @@ An embedded voice authentication client for the **TTGO T-Display and INMP441**.
 Press a button to record five seconds of speech; the ESP32 saves a WAV, uploads
 it over Wi-Fi, and displays the server's decision and similarity score.
 
-**Speaker authentication uses models I implemented and trained from scratch
-as part of my master's thesis research:** Bi-LSTM and ECAPA-TDNN-inspired
-speaker encoders. The audio preprocessing,
+**Speaker authentication uses models I implemented and trained from scratch:**
+Bi-LSTM and ECAPA-TDNN-inspired speaker encoders. The audio preprocessing,
 feature extraction, augmentation, training and evaluation code is in
 [speaker-id](speaker-id/). The [speaker-auth](speaker-auth/) API runs the
 serving audio pipeline and model inference on the server.
 
-The firmware reimplements my master's thesis Arduino/PlatformIO prototype
-using native ESP-IDF drivers. This monorepo also contains the recognition API,
+The firmware is written in C using ESP-IDF and FreeRTOS.
+This monorepo also contains the recognition API,
 browser panels, and the model training pipeline.
 
 **Start with the firmware:** [Setup and source](ttgo-speaker/README.md) · [Task diagrams and architecture](ttgo-speaker/docs/ARCHITECTURE.md) · [Test results](ttgo-speaker/docs/HARDWARE_TESTS.md)
@@ -92,7 +91,7 @@ also allow firmware development without a microphone.
 
 ## Research and scope
 
-The completed thesis compared Bi-LSTM and ECAPA-TDNN-inspired encoders on
+The model experiments compared Bi-LSTM and ECAPA-TDNN-inspired encoders on
 LibriSpeech. [Historical EER results and DET plots](speaker-id/README.md#results-and-operating-points)
 belong to those experiments; they do not measure device identification accuracy.
 The API defaults to the bundled Bi-LSTM and supports a locally supplied ECAPA
@@ -111,13 +110,11 @@ under [MIT](LICENSE). External dependencies retain their own licenses; see
 [firmware notices](ttgo-speaker/docs/THIRD_PARTY.md) and
 [checkpoint details](speaker-auth/pretrained-models/README.md).
 
-Datasets used in the thesis experiments (recordings are not redistributed):
+Datasets used in the model experiments (recordings are not redistributed):
 
 - **[LibriSpeech](https://openslr.org/12)** — Vassil Panayotov, Guoguo Chen, Daniel Povey, Sanjeev Khudanpur; [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **[MUSAN](https://openslr.org/17)** — David Snyder, Guoguo Chen, Daniel Povey; [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with individual-recording notices retained by the corpus.
 
-**Master's thesis:** *Access control system using artificial intelligence algorithms*,
-Bartłomiej Bogusz, AGH University of Krakow, 2025.
-Historical UI screenshots in the API documentation: thesis Figures 22, 26–27
-(pp. 47, 52–53); research DET plots: Table 3 (pp. 43–44); result tables: defense
-slide 11. Full PDFs and third-party hardware illustrations are not included.
+UI screenshots in the API documentation show an earlier application version.
+DET plots and result tables come from the original model experiments.
+Full PDFs and third-party hardware illustrations are not included.
